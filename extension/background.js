@@ -1,4 +1,11 @@
 import { vaultRequest, setStoredToken } from './bridge.js'
+import { saveOrQueue, noteQueueKey, syncQueue, queueStatus, discardQueue, updateAlarm } from './queue.js'
+
+chrome.alarms.onAlarm.addListener(() => {
+  syncQueue().catch(() => {})
+})
+// Chrome may drop alarms when it restarts, so check each time this worker loads.
+updateAlarm().catch(() => {})
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   handle(message).then(sendResponse)
@@ -10,11 +17,17 @@ async function handle(message) {
     case 'status':
       return vaultRequest('status')
     case 'findLogins':
-      return vaultRequest('findLogins', { url: message.url })
+      return findLogins(message.url)
     case 'unlockLogin':
       return vaultRequest('unlockLogin', { id: message.id })
     case 'saveLogin':
-      return vaultRequest('saveLogin', message)
+      return saveOrQueue('saveLogin', message)
+    case 'queueStatus':
+      return queueStatus()
+    case 'syncQueue':
+      return syncQueue(true)
+    case 'discardQueue':
+      return discardQueue()
     case 'saveBookmarkFromTab':
       return saveBookmarkFromTab(message.tabId)
     case 'setToken':
@@ -24,15 +37,33 @@ async function handle(message) {
       const { bridgeToken } = await chrome.storage.local.get('bridgeToken')
       return { ok: true, token: bridgeToken || '' }
     }
-    case 'scheduleFill': {
-      // Popup closes immediately; fill after the page regains focus (banks hide
-      // password fields while the extension popup is open).
-      fillTabWithRetry(message).catch(() => {})
-      return { ok: true, scheduled: true }
-    }
+    case 'fillLogin':
+      return fillLogin(message)
     default:
       return { ok: false, error: 'unknown' }
   }
+}
+
+async function findLogins(url) {
+  const result = await vaultRequest('findLogins', { url })
+  noteQueueKey(result).catch(() => {})
+  return result
+}
+
+async function fillLogin({ id, tabId, pageUrl, loginUrl }) {
+  const unlocked = await vaultRequest('unlockLogin', { id })
+  if (!unlocked?.ok) return { ok: false, error: unlocked?.error || 'unlock_failed' }
+  if (!unlocked.password) return { ok: false, error: 'no_password' }
+  // Not awaited: the popup closes first, so pages that hide password fields under it restore them.
+  fillTabWithRetry({
+    tabId,
+    pageUrl,
+    loginUrl,
+    username: unlocked.username || '',
+    password: unlocked.password,
+    totp: unlocked.totp || ''
+  }).catch(() => {})
+  return { ok: true }
 }
 
 function sleep(ms) {
@@ -74,7 +105,7 @@ async function saveBookmarkFromTab(tabId) {
   if (!page?.url || !/^https?:/.test(page.url)) {
     return { ok: false, error: 'unsupported_page' }
   }
-  return vaultRequest('saveBookmark', {
+  return saveOrQueue('saveBookmark', {
     title: page.title || page.url,
     url: page.url,
     description: page.description,
@@ -167,6 +198,8 @@ function pageFillCredentials(username, password, hosts, secureOnly) {
 
   if (userField && username) setNativeValue(userField, username)
   if (password) setNativeValue(pw, password)
+  // Same isolated world as content.js, so it can skip the "save?" bar for a password we filled.
+  globalThis.__vaulticFilled = password
   return { ok: true }
 }
 
@@ -188,21 +221,6 @@ async function tryFill(tabId, username, password, totp, pageUrl, loginUrl) {
   const hit = results?.find((r) => r.result?.ok)
   if (!hit) {
     return results?.find((r) => r.result?.error)?.result || { ok: false, error: 'no_password_field' }
-  }
-  if (totp) {
-    await chrome.scripting
-      .executeScript({
-        target: { tabId, frameIds: [hit.frameId] },
-        func: async (code) => {
-          try {
-            await navigator.clipboard.writeText(code)
-          } catch {
-            /* ignore */
-          }
-        },
-        args: [totp]
-      })
-      .catch(() => {})
   }
   await chrome.scripting
     .executeScript({
@@ -273,14 +291,16 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 async function saveBookmarkUrl(url, title) {
   if (!url || !/^https?:/.test(url)) return
-  const result = await vaultRequest('saveBookmark', { title: title || url, url })
+  const result = await saveOrQueue('saveBookmark', { title: title || url, url })
   const message = result?.ok
-    ? result.alreadyExists
-      ? 'Already saved to Vaultic'
-      : 'Saved to Vaultic'
+    ? result.queued
+      ? result.message
+      : result.alreadyExists
+        ? 'Already saved to Vaultic'
+        : 'Saved to Vaultic'
     : result?.error === 'auth_declined'
       ? 'Touch ID cancelled — not saved'
-      : 'Could not save — open Vaultic and try again'
+      : result?.message || 'Could not save — open Vaultic and try again'
   chrome.notifications.create({
     type: 'basic',
     iconUrl: 'icons/icon128.png',
@@ -306,7 +326,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
 })
 
 async function refreshBadge(tab) {
-  const result = await vaultRequest('findLogins', { url: tab.url })
+  const result = await findLogins(tab.url)
   if (result.ok && Array.isArray(result.logins) && result.logins.length > 0) {
     chrome.action.setBadgeText({ text: String(result.logins.length), tabId: tab.id })
     chrome.action.setBadgeBackgroundColor({ color: '#2DD4BF', tabId: tab.id })

@@ -76,6 +76,28 @@
       .save-bookmark:hover { border-color: #2DD4BF; }
       .save-bookmark:disabled { cursor: default; opacity: 0.6; }
       .save-bookmark .label { display: flex; align-items: center; gap: 6px; }
+      .queue {
+        border: 1px solid #243044;
+        border-radius: 10px;
+        padding: 8px 10px;
+        margin-bottom: 10px;
+        font-size: 12px;
+      }
+      .queue p { margin: 0 0 8px; }
+      .queue div { display: flex; gap: 8px; }
+      .queue button {
+        flex: 1;
+        border-radius: 8px;
+        border: 1px solid #243044;
+        background: #16213A;
+        color: #E7ECF7;
+        padding: 6px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .queue button:hover { border-color: #2DD4BF; }
+      .queue button:disabled { cursor: default; opacity: 0.6; }
+      .queue button.danger { color: #F87171; }
       footer {
         display: flex;
         gap: 8px;
@@ -104,6 +126,13 @@
       <button type="button" id="saveBookmark" class="save-bookmark" hidden>
         <span class="label" id="saveBookmarkLabel">Save this page to Vaultic</span>
       </button>
+      <section id="queue" class="queue" aria-live="polite" hidden>
+        <p id="queueText"></p>
+        <div>
+          <button type="button" id="queueSync">Sync</button>
+          <button type="button" id="queueDiscard">Discard all</button>
+        </div>
+      </section>
       <div id="list"></div>
     </main>
     <footer>

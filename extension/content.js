@@ -9,6 +9,74 @@
   if (globalThis.__vaulticContentLoaded) return
   globalThis.__vaulticContentLoaded = true
 
+  // Lives in a closed shadow root so page scripts can't read the usernames in it.
+  const POPUP_CSS = `
+button { font: inherit; }
+.vaultic-popup {
+  position: absolute;
+  z-index: 2147483647;
+  min-width: 240px;
+  max-width: 320px;
+  max-height: 280px;
+  overflow: auto;
+  border-radius: 12px;
+  border: 1px solid #243044;
+  background: #0B1220;
+  color: #E7ECF7;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif;
+  padding: 6px;
+}
+
+.vaultic-brand {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #2DD4BF;
+  padding: 6px 10px 4px;
+}
+
+.vaultic-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: inherit;
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.vaultic-item:hover {
+  background: #16213A;
+}
+
+.vaultic-item-title {
+  font-weight: 600;
+}
+
+.vaultic-item-sub {
+  font-size: 11px;
+  color: #8B99B8;
+}
+
+.vaultic-popup-empty {
+  padding: 12px 10px;
+  font-size: 12px;
+  color: #E7ECF7;
+}
+
+.vaultic-muted {
+  margin-top: 4px;
+  color: #8B99B8;
+  font-size: 11px;
+}
+`
+
   const STATE = {
     popup: null,
     lastCreds: null
@@ -97,6 +165,7 @@
     const userField = findUsernameField(document, pw)
     if (userField && username) setNativeValue(userField, username)
     if (password) setNativeValue(pw, password)
+    globalThis.__vaulticFilled = password
     pw.focus()
     pw.dispatchEvent(new Event('input', { bubbles: true }))
     return { ok: true }
@@ -138,17 +207,24 @@
     el.prepend(brand)
 
     el.addEventListener('click', (e) => {
+      if (!e.isTrusted) return
       const btn = e.target.closest('.vaultic-item')
       if (!btn) return
       const login = logins[Number(btn.dataset.i)]
       if (login) onPick(login)
     })
 
-    document.body.appendChild(el)
-    STATE.popup = el
+    const host = document.createElement('div')
+    host.style.cssText = 'all: initial; position: absolute; top: 0; left: 0; z-index: 2147483647'
+    const style = document.createElement('style')
+    style.textContent = POPUP_CSS
+    host.attachShadow({ mode: 'closed' }).append(style, el)
+    document.body.appendChild(host)
+    STATE.popup = host
 
     const dismiss = (ev) => {
-      if (el.contains(ev.target) || ev.target === anchor) return
+      // Events from a closed shadow root are retargeted to its host.
+      if (ev.target === host || ev.target === anchor) return
       removePopup()
       document.removeEventListener('mousedown', dismiss, true)
     }
@@ -175,7 +251,7 @@
       return false
     }
     if (unlocked.totp) {
-      await navigator.clipboard.writeText(unlocked.totp).catch(() => {})
+      // Vaultic put the code on the clipboard and clears it after 30 s.
       showToast('Filled — TOTP copied to clipboard')
     } else {
       showToast('Filled from Vaultic')
@@ -206,6 +282,8 @@
       e.stopPropagation()
     })
     btn.addEventListener('click', async (e) => {
+      // A page script can click this button; only a real click may list logins.
+      if (!e.isTrusted) return
       e.preventDefault()
       e.stopPropagation()
       const result = await chrome.runtime.sendMessage({ type: 'findLogins', url: location.href })
@@ -240,21 +318,28 @@
     toast._t = setTimeout(() => toast.classList.remove('vaultic-toast-show'), 2800)
   }
 
-  function showSaveBar(creds) {
+  async function showSaveBar(creds) {
+    // Nothing to save when the password is the one Vaultic just filled.
+    if (creds.password === globalThis.__vaulticFilled) return
+    const found = await chrome.runtime.sendMessage({ type: 'findLogins', url: location.href }).catch(() => null)
+    const known = Boolean(creds.username) && (found?.logins || []).some(
+      (l) => l.username.toLowerCase() === creds.username.toLowerCase()
+    )
     document.querySelector('.vaultic-savebar')?.remove()
     const bar = document.createElement('div')
     bar.className = 'vaultic-savebar'
     bar.innerHTML = `
     <div class="vaultic-savebar-text">
-      <strong>Save to Vaultic?</strong>
+      <strong>${known ? 'Update password in Vaultic?' : 'Save to Vaultic?'}</strong>
       <span>${escapeHtml(creds.username || '(no username)')} · ${escapeHtml(location.hostname)}</span>
     </div>
     <div class="vaultic-savebar-actions">
       <button type="button" class="vaultic-btn-ghost" data-act="dismiss">Not now</button>
-      <button type="button" class="vaultic-btn-primary" data-act="save">Save</button>
+      <button type="button" class="vaultic-btn-primary" data-act="save">${known ? 'Update' : 'Save'}</button>
     </div>
   `
     bar.addEventListener('click', async (e) => {
+      if (!e.isTrusted) return
       const act = e.target.closest('[data-act]')?.dataset.act
       if (act === 'dismiss') {
         bar.remove()
@@ -269,8 +354,8 @@
           url: location.origin
         })
         bar.remove()
-        if (result?.ok) showToast('Saved to Vaultic')
-        else if (result?.status === 423 || result?.error === 'locked') showToast('Unlock Vaultic, then try again')
+        if (result?.queued) showToast(result.message)
+        else if (result?.ok) showToast(result.updated ? 'Password updated in Vaultic' : 'Saved to Vaultic')
         else showToast(result?.message || 'Could not save')
       }
     })
@@ -307,7 +392,6 @@
     if (message?.type === 'fillCredentials') {
       const result = fillCredentials(message.username || '', message.password || '')
       if (!result.ok) return false
-      if (message.totp) navigator.clipboard.writeText(message.totp).catch(() => {})
       showToast(message.totp ? 'Filled — TOTP copied' : 'Filled from Vaultic')
       sendResponse(result)
       return true

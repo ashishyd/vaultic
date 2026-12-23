@@ -30,7 +30,14 @@ Local-first browser companion for the Vaultic desktop app — fill logins on web
 | Save a bookmark | Open the toolbar popup → **Save this page to Vaultic**. Pulls the title, description and preview image straight from the loaded tab (no second page fetch) |
 | TOTP | If the login has a TOTP secret, the code is copied when you fill |
 
-Filling and saving are gated by Touch ID when available (same as the desktop app). The vault must be **unlocked**.
+Filling and saving are gated by Touch ID when available (same as the desktop app). The vault must be **unlocked** to fill.
+
+### Saving while Vaultic is closed or locked
+
+Logins, changed passwords and bookmarks wait in Chrome, encrypted so that only your unlocked vault can read them. Vaultic adds them within about a minute of being unlocked, with one Touch ID prompt for the batch. The popup shows how many are waiting, with **Sync** and **Discard all**. If you cancel the prompt, nothing is lost and it won't ask again until you click **Sync**.
+
+- Use the extension once with Vaultic unlocked first, so it can fetch the vault's public key.
+- Up to 100 saves can wait. Removing the extension deletes them.
 
 ## How it talks to Vaultic
 

@@ -15,12 +15,16 @@ export function ScanImportModal({ onClose }: ScanImportModalProps): JSX.Element 
   const [folder, setFolder] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
   const [results, setResults] = useState<ScannedFile[]>([])
-  const [skippedProjects, setSkippedProjects] = useState<string[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [importing, setImporting] = useState(false)
 
   function keyId(fileIdx: number, keyIdx: number): string {
     return `${fileIdx}:${keyIdx}`
+  }
+
+  function exists(file: ScannedFile, name: string): boolean {
+    const envFile = file.filePath.split(/[/\\]/).pop() ?? file.filePath
+    return apiKeys.some((k) => k.project === file.project && k.name === name && k.envFile === envFile)
   }
 
   async function handlePickAndScan(): Promise<void> {
@@ -30,15 +34,14 @@ export function ScanImportModal({ onClose }: ScanImportModalProps): JSX.Element 
     setScanning(true)
     try {
       const scanResults = await window.vaultAPI.scanFolder(picked)
-      // Projects already in the vault aren't rescanned — delete the folder from
-      // API Keys first if you want to re-import it with fresh values.
-      const existingProjects = new Set(apiKeys.map((k) => k.project))
-      const fresh = scanResults.filter((file) => !existingProjects.has(file.project))
-      const skipped = [...new Set(scanResults.filter((file) => existingProjects.has(file.project)).map((f) => f.project))]
-      setResults(fresh)
-      setSkippedProjects(skipped)
+      setResults(scanResults)
+      // Keys already in the vault start unchecked; ticking one replaces its value.
       const all = new Set<string>()
-      fresh.forEach((file, fi) => file.keys.forEach((_, ki) => all.add(keyId(fi, ki))))
+      scanResults.forEach((file, fi) =>
+        file.keys.forEach((key, ki) => {
+          if (!exists(file, key.name)) all.add(keyId(fi, ki))
+        })
+      )
       setSelected(all)
     } finally {
       setScanning(false)
@@ -67,7 +70,8 @@ export function ScanImportModal({ onClose }: ScanImportModalProps): JSX.Element 
         })
       })
       if (entries.length > 0) {
-        await window.vaultAPI.addApiKeys(entries)
+        // Empty means replacing existing keys was declined: keep the selection on screen.
+        if ((await window.vaultAPI.addApiKeys(entries)).length === 0) return
         await refresh()
       }
       onClose()
@@ -101,12 +105,6 @@ export function ScanImportModal({ onClose }: ScanImportModalProps): JSX.Element 
 
         {scanning && <p className="text-xs text-vt-muted">Scanning…</p>}
 
-        {!scanning && skippedProjects.length > 0 && (
-          <p className="mb-3 text-xs text-vt-muted">
-            Already imported, skipped: <span className="font-medium">{skippedProjects.join(', ')}</span>. Delete the
-            folder in API Keys first to rescan it.
-          </p>
-        )}
 
         {!scanning && results.length > 0 && (
           <div className="flex-1 overflow-y-auto rounded-lg border border-vt-border">
@@ -121,6 +119,7 @@ export function ScanImportModal({ onClose }: ScanImportModalProps): JSX.Element 
                       <label key={id} className="flex items-center gap-2 text-xs">
                         <input type="checkbox" checked={selected.has(id)} onChange={() => toggle(id)} />
                         <span className="font-mono">{key.name}</span>
+                        {exists(file, key.name) && <span className="text-vt-muted">in vault — tick to replace</span>}
                       </label>
                     )
                   })}
@@ -130,12 +129,8 @@ export function ScanImportModal({ onClose }: ScanImportModalProps): JSX.Element 
           </div>
         )}
 
-        {!scanning && folder && results.length === 0 && skippedProjects.length === 0 && (
+        {!scanning && folder && results.length === 0 && (
           <p className="text-xs text-vt-muted">No .env files with keys found in that folder.</p>
-        )}
-
-        {!scanning && folder && results.length === 0 && skippedProjects.length > 0 && (
-          <p className="text-xs text-vt-muted">Nothing new to import — every project found was already scanned.</p>
         )}
 
         <div className="mt-4 flex justify-end gap-2">

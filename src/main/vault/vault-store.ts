@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { mkdir, readFile, writeFile, unlink, open, rename, copyFile, stat } from 'fs/promises'
+import { mkdir, readdir, readFile, writeFile, unlink, open, rename, copyFile, stat } from 'fs/promises'
 import { existsSync } from 'fs'
 import { join, dirname } from 'path'
 import { randomUUID, timingSafeEqual } from 'crypto'
@@ -12,7 +12,10 @@ import {
   deriveKey,
   type EncryptedVault
 } from './crypto'
+import { decryptQueuedItem, generateQueueKey } from './save-queue'
+import type { QueuedBookmark, QueuedLogin, QueuedSave, QueueKey } from './save-queue'
 import { generateTotpCode, normalizeTotpSecret } from './totp'
+import { hostnameOf } from './url-match'
 import type { LinkCheckStatus } from './link-preview'
 
 export const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000 // permanently purge soft-deletes after 30 days
@@ -35,6 +38,31 @@ interface ApiKeyRecord {
   expiresAt?: number
 }
 
+export interface PasswordHistoryEntry {
+  password: string
+  replacedAt: number
+}
+
+const PASSWORD_HISTORY_LIMIT = 5
+const BACKUPS_KEPT = 7
+
+/** Call before changing a login: remembers the old password and keeps the age tied to the password. */
+function setPassword(login: LoginRecord, next: string): void {
+  login.passwordChangedAt ??= login.updatedAt ?? login.createdAt
+  if (next === login.password) return
+  const now = Date.now()
+  login.passwordHistory = [{ password: login.password, replacedAt: now }, ...(login.passwordHistory ?? [])].slice(
+    0,
+    PASSWORD_HISTORY_LIMIT
+  )
+  login.passwordChangedAt = now
+  login.password = next
+}
+
+function passwordAge(login: LoginRecord): number {
+  return login.passwordChangedAt ?? login.updatedAt ?? login.createdAt
+}
+
 interface LoginRecord {
   id: string
   service: string
@@ -44,6 +72,10 @@ interface LoginRecord {
   notes?: string
   /** Base32 TOTP secret (or normalized from otpauth URI). Never sent in list summaries. */
   totpSecret?: string
+  /** Replaced passwords, newest first. Old vaults lack it. */
+  passwordHistory?: PasswordHistoryEntry[]
+  /** When the password last changed; other edits bump updatedAt only. Old vaults lack it. */
+  passwordChangedAt?: number
   createdAt: number
   updatedAt: number
   deletedAt?: number
@@ -62,6 +94,8 @@ interface RecoveryCodeRecord {
   id: string
   service: string
   codes: string[]
+  /** Codes already spent. Stored by value so editing the list keeps the marks. Old vaults lack it. */
+  usedCodes?: string[]
   notes?: string
   createdAt: number
   updatedAt: number
@@ -144,6 +178,7 @@ export interface LoginSummary {
   favorite: boolean
   labelIds: string[]
   hasTotp: boolean
+  historyCount: number
 }
 
 export type TrashKind = 'key' | 'login' | 'recovery' | 'note' | 'bookmark'
@@ -176,6 +211,8 @@ export interface RecoveryCodeSummary {
   id: string
   service: string
   codeCount: number
+  /** Positions of codes already used. Not secret. */
+  usedIndexes: number[]
   notes?: string
   createdAt: number
   updatedAt: number
@@ -265,7 +302,8 @@ function toLoginSummary(r: LoginRecord): LoginSummary {
     updatedAt: r.updatedAt ?? r.createdAt,
     favorite: r.favorite ?? false,
     labelIds: r.labelIds ?? [],
-    hasTotp: Boolean(r.totpSecret)
+    hasTotp: Boolean(r.totpSecret),
+    historyCount: r.passwordHistory?.length ?? 0
   }
 }
 
@@ -278,6 +316,7 @@ function toRecoveryCodeSummary(r: RecoveryCodeRecord): RecoveryCodeSummary {
     id: r.id,
     service: r.service,
     codeCount: r.codes.length,
+    usedIndexes: r.codes.flatMap((c, i) => (r.usedCodes?.includes(c) ? [i] : [])),
     notes: r.notes,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt ?? r.createdAt
@@ -303,6 +342,8 @@ interface VaultData {
   bookmarks: BookmarkRecord[]
   /** Folder names whose bookmarks are blurred by default until revealed in the UI. */
   sensitiveFolders: string[]
+  /** Key pair for saves the Chrome extension queues while Vaultic is closed. Null until the extension asks. */
+  queueKey: QueueKey | null
 }
 
 const EMPTY_VAULT: VaultData = {
@@ -312,11 +353,16 @@ const EMPTY_VAULT: VaultData = {
   recoveryCodes: [],
   secureNotes: [],
   bookmarks: [],
-  sensitiveFolders: []
+  sensitiveFolders: [],
+  queueKey: null
 }
 
 function vaultPath(): string {
   return join(app.getPath('userData'), 'vault.enc')
+}
+
+export function backupsDir(): string {
+  return join(app.getPath('userData'), 'backups')
 }
 
 function recoveryPath(): string {
@@ -376,6 +422,7 @@ class VaultStore {
     if (!data.secureNotes) data.secureNotes = [] // vaults created before secure notes existed
     if (!data.bookmarks) data.bookmarks = [] // vaults created before bookmarks existed
     if (!data.sensitiveFolders) data.sensitiveFolders = [] // vaults created before sensitivity existed
+    if (!data.queueKey) data.queueKey = null // vaults created before the extension queue existed
     this.data = data
     this.key = key
     this.salt = Buffer.from(encrypted.salt, 'hex')
@@ -393,6 +440,7 @@ class VaultStore {
     if (!data.secureNotes) data.secureNotes = [] // vaults created before secure notes existed
     if (!data.bookmarks) data.bookmarks = [] // vaults created before bookmarks existed
     if (!data.sensitiveFolders) data.sensitiveFolders = [] // vaults created before sensitivity existed
+    if (!data.queueKey) data.queueKey = null // vaults created before the extension queue existed
     this.data = data
     this.key = key
     this.salt = Buffer.from(encrypted.salt, 'hex')
@@ -479,7 +527,24 @@ class VaultStore {
     const dir = app.getPath('userData')
     if (!existsSync(dir)) await mkdir(dir, { recursive: true })
     const encrypted = await encryptVaultWithKey(plaintext, key, salt)
+    await this.backupBeforeFirstWriteOfDay().catch((err) => console.error('[backup]', err))
     await writeFileAtomic(vaultPath(), JSON.stringify(encrypted))
+  }
+
+  /** Copies the vault (ciphertext) as it was before today's first change, keeping the last BACKUPS_KEPT days. */
+  private async backupBeforeFirstWriteOfDay(): Promise<void> {
+    if (!existsSync(vaultPath())) return
+    const dir = backupsDir()
+    const stamp = new Date().toISOString().slice(0, 10)
+    const target = join(dir, `vault-${stamp}.enc`)
+    if (existsSync(target)) return
+    await this.backupVault(target)
+    const days = (await readdir(dir)).filter((f) => /^vault-\d{4}-\d{2}-\d{2}\.enc$/.test(f)).sort()
+    for (const old of days.slice(0, -BACKUPS_KEPT)) {
+      await unlink(join(dir, old))
+      const companion = join(dir, old.replace(/\.enc$/, '.recovery.enc'))
+      if (existsSync(companion)) await unlink(companion)
+    }
   }
 
   /** Permanently drops anything soft-deleted more than 30 days ago. Runs on every unlock. */
@@ -679,13 +744,33 @@ class VaultStore {
     return toApiKeySummary(full)
   }
 
+  /** True when an entry names a key already in the vault, so importing it would replace a value. */
+  wouldReplaceApiKey(entries: Array<{ project: string; name: string; envFile?: string }>): boolean {
+    return entries.some((e) => this.findApiKey(e) !== undefined)
+  }
+
+  private findApiKey(e: { project: string; name: string; envFile?: string }): ApiKeyRecord | undefined {
+    return this.ensureUnlocked().apiKeys.find(
+      (k) => !k.deletedAt && k.project === e.project && k.name === e.name && k.envFile === e.envFile
+    )
+  }
+
   async addApiKeys(entries: Array<Omit<ApiKeyRecord, 'id' | 'createdAt' | 'updatedAt'>>): Promise<ApiKeySummary[]> {
     const data = this.ensureUnlocked()
     const now = Date.now()
-    const full = entries.map((e) => ({ ...e, id: randomUUID(), createdAt: now, updatedAt: now }))
-    data.apiKeys.push(...full)
+    const touched = entries.map((e) => {
+      const existing = this.findApiKey(e)
+      if (existing) {
+        existing.value = e.value
+        existing.updatedAt = now
+        return existing
+      }
+      const full = { ...e, id: randomUUID(), createdAt: now, updatedAt: now }
+      data.apiKeys.push(full)
+      return full
+    })
     await this.persist()
-    return full.map(toApiKeySummary)
+    return touched.map(toApiKeySummary)
   }
 
   async addLogin(entry: Omit<LoginRecord, 'id' | 'createdAt' | 'updatedAt'>): Promise<LoginSummary> {
@@ -937,7 +1022,21 @@ class VaultStore {
     const data = this.ensureUnlocked()
     return data.logins
       .filter((l) => !l.deletedAt)
-      .map((l) => ({ id: l.id, password: l.password, updatedAt: l.updatedAt ?? l.createdAt }))
+      .map((l) => ({ id: l.id, password: l.password, updatedAt: l.passwordChangedAt ?? l.updatedAt ?? l.createdAt }))
+  }
+
+  /** Biometric-gated in ipc-handlers before this is called. */
+  getPasswordHistory(id: string): PasswordHistoryEntry[] | null {
+    return this.ensureUnlocked().logins.find((l) => l.id === id)?.passwordHistory ?? null
+  }
+
+  async setRecoveryCodeUsed(id: string, index: number, used: boolean): Promise<void> {
+    const entry = this.ensureUnlocked().recoveryCodes.find((r) => r.id === id)
+    const code = entry?.codes[index]
+    if (!entry || code === undefined) throw new Error('Recovery code not found')
+    const others = (entry.usedCodes ?? []).filter((c) => c !== code)
+    entry.usedCodes = used ? [...others, code] : others
+    await this.persist()
   }
 
   /** Metadata-only view for AI categorization — never includes username/password/notes. */
@@ -951,9 +1050,120 @@ class VaultStore {
     const data = this.ensureUnlocked()
     const login = data.logins.find((l) => l.id === id)
     if (!login) throw new Error('Login not found')
-    login.password = newPassword
+    setPassword(login, newPassword)
     login.updatedAt = Date.now()
     await this.persist()
+  }
+
+  get queueKeyId(): string | null {
+    return this.ensureUnlocked().queueKey?.id ?? null
+  }
+
+  /** Not secret, so not gated: it only lets the extension add to its queue. */
+  async getQueuePublicKey(): Promise<{ id: string; publicKey: string }> {
+    if (!this.ensureUnlocked().queueKey) {
+      const created = await generateQueueKey()
+      // Re-read: the vault may have locked, or another request made a key, while this one was generated.
+      const data = this.ensureUnlocked()
+      if (!data.queueKey) {
+        data.queueKey = created
+        await this.persist()
+      }
+    }
+    const { id, publicKey } = this.ensureUnlocked().queueKey!
+    return { id, publicKey }
+  }
+
+  /** Results carry no detail beyond readable or not, so they are safe to return to the extension. */
+  decryptQueuedItems(items: Array<{ id: string }>): {
+    saves: QueuedSave[]
+    results: Array<{ id: string; status: 'applied' | 'unreadable' }>
+  } {
+    const key = this.ensureUnlocked().queueKey
+    const saves: QueuedSave[] = []
+    const results = items.map((item) => {
+      const save = key && decryptQueuedItem(item, key)
+      if (save) saves.push(save)
+      return { id: item.id, status: save ? ('applied' as const) : ('unreadable' as const) }
+    })
+    return { saves, results }
+  }
+
+  /** What applying a queued login would do. `changedAt` is when that login's password last changed. */
+  private planQueuedLogin(
+    save: QueuedLogin,
+    changedAt: (login: LoginRecord) => number
+  ): { action: 'add' | 'none' } | { action: 'update' | 'history'; login: LoginRecord } {
+    const host = hostnameOf(save.url)
+    const username = save.username.toLowerCase()
+    const same = this.ensureUnlocked().logins.filter(
+      (l) => !l.deletedAt && host !== null && hostnameOf(l.url) === host && l.username.toLowerCase() === username
+    )
+    if (same.some((l) => l.password === save.password)) return { action: 'none' }
+    if (!username || same.length !== 1) return { action: 'add' }
+    return { action: changedAt(same[0]) > save.queuedAt ? 'history' : 'update', login: same[0] }
+  }
+
+  /** Completes "Touch ID to …", so the user sees what a queued batch changes and where. */
+  describeQueuedSaves(saves: QueuedSave[]): string {
+    const count = { add: 0, update: 0, history: 0, none: 0, bookmark: 0 }
+    for (const s of saves) count[s.kind === 'bookmark' ? 'bookmark' : this.planQueuedLogin(s, passwordAge).action]++
+    const part = (n: number, verb: string, noun: string, rest = ''): string[] =>
+      n > 0 ? [`${verb} ${n} ${noun}${n === 1 ? '' : 's'}${rest}`] : []
+    const parts = [
+      ...part(count.add, 'add', 'login'),
+      ...part(count.update, 'update', 'password'),
+      ...part(count.history, 'keep', 'older password', ' in history'),
+      ...part(count.none, 'confirm', 'login'),
+      ...part(count.bookmark, 'save', 'bookmark')
+    ]
+    const sites = [...new Set(saves.map((s) => hostnameOf(s.url) ?? 'unknown site'))]
+    const more = sites.length > 3 ? ` and ${sites.length - 3} more` : ''
+    return `${parts.join(', ')} saved in Chrome (${sites.slice(0, 3).join(', ')}${more})`
+  }
+
+  /**
+   * Biometric-gated in browser-bridge before this is called. Safe to repeat: the extension resends a batch
+   * whose reply was lost. Returns the bookmarks it added, for preview fetching.
+   */
+  async applyQueuedSaves(saves: QueuedSave[]): Promise<Array<QueuedBookmark & { id: string }>> {
+    const data = this.ensureUnlocked()
+    // Ages from before this batch, so two queued changes to one login don't conflict with each other.
+    const ages = new Map(data.logins.map((l) => [l.id, passwordAge(l)]))
+    const added: Array<QueuedBookmark & { id: string }> = []
+    for (const save of [...saves].sort((a, b) => a.queuedAt - b.queuedAt)) {
+      const now = Date.now()
+      const base = { id: randomUUID(), createdAt: now, updatedAt: now }
+      if (save.kind === 'bookmark') {
+        if (this.hasBookmarkUrl(save.url)) continue
+        data.bookmarks.push({ ...base, title: save.title || hostnameOf(save.url) || save.url, url: save.url })
+        added.push({ ...save, id: base.id })
+        continue
+      }
+      const plan = this.planQueuedLogin(save, (l) => ages.get(l.id) ?? 0)
+      if (plan.action === 'add') {
+        data.logins.push({
+          ...base,
+          service: save.service || hostnameOf(save.url) || 'Saved login',
+          username: save.username,
+          password: save.password,
+          url: save.url
+        })
+      } else if (plan.action === 'update') {
+        setPassword(plan.login, save.password)
+        plan.login.updatedAt = now
+      } else if (plan.action === 'history') {
+        const history = plan.login.passwordHistory ?? []
+        if (history.some((h) => h.password === save.password)) continue
+        plan.login.passwordHistory = [{ password: save.password, replacedAt: now }, ...history].slice(
+          0,
+          PASSWORD_HISTORY_LIMIT
+        )
+      }
+    }
+    // Always, even with no change: an earlier attempt may have changed memory and then failed to write.
+    await this.persist()
+    return added
   }
 
   /** Biometric-gated in ipc-handlers before this is called (edit flow needs the current value prefilled). */
@@ -992,7 +1202,7 @@ class VaultStore {
     if (!login) throw new Error('Login not found')
     login.service = patch.service
     login.username = patch.username
-    login.password = patch.password
+    setPassword(login, patch.password)
     login.url = patch.url
     login.notes = patch.notes
     if (patch.totpSecret !== undefined) {
@@ -1374,15 +1584,26 @@ class VaultStore {
       }
     }
 
+    // Derive the new recovery keyslot before touching disk, so the two files are written back to back
+    // and a failure in either derivation leaves the old pair intact.
     const newSalt = generateSalt()
     const newKey = await deriveKey(newPassword, newSalt)
+    const wrapped =
+      hadRecovery && !recoveryCleared && recoveryPassphrase
+        ? await encryptVault(newKey.toString('hex'), recoveryPassphrase)
+        : null
+
+    const previous = { key: this.key, salt: this.salt }
     this.key = newKey
     this.salt = newSalt
-    await this.persist()
-
-    if (hadRecovery && !recoveryCleared && recoveryPassphrase) {
-      await this.setupRecovery(recoveryPassphrase)
+    try {
+      await this.persist()
+    } catch (err) {
+      this.key = previous.key
+      this.salt = previous.salt
+      throw err
     }
+    if (wrapped) await writeFileAtomic(recoveryPath(), JSON.stringify(wrapped))
 
     return { recoveryCleared }
   }

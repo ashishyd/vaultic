@@ -16,15 +16,6 @@ function formatAge(days: number): string {
   return years >= 1 ? `${years.toFixed(1)}y` : `${days}d`
 }
 
-function StatCard({ label, value, danger }: { label: string; value: number; danger?: boolean }): JSX.Element {
-  return (
-    <div className="rounded-xl border border-vt-border bg-vt-surface p-4">
-      <div className="mb-1.5 text-xs text-vt-muted">{label}</div>
-      <div className={`text-[28px] font-semibold ${danger ? 'text-vt-danger' : ''}`}>{value}</div>
-    </div>
-  )
-}
-
 export function PasswordHealthView(): JSX.Element {
   const { logins, refresh } = useVaultStore()
   const [analysis, setAnalysis] = useState<PasswordAnalysis[]>([])
@@ -206,13 +197,6 @@ export function PasswordHealthView(): JSX.Element {
             ))}
           </div>
         )}
-
-        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <StatCard label="Total logins" value={stats.total} />
-          <StatCard label="Weak" value={stats.weak} danger={stats.weak > 0} />
-          <StatCard label="Reused" value={stats.reused} danger={stats.reused > 0} />
-          <StatCard label="Stale (1yr+)" value={stats.stale} />
-        </div>
 
         {loadingAnalysis ? (
           <p className="text-xs text-vt-muted">Analyzing…</p>

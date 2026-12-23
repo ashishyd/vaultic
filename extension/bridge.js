@@ -83,5 +83,7 @@ export async function vaultRequest(type, payload = {}) {
       imageUrl: payload.imageUrl
     })
   }
+  if (type === 'queueKey') return httpSend('GET', '/v1/queue/key')
+  if (type === 'applyQueue') return httpSend('POST', '/v1/queue', { items: payload.items })
   return { ok: false, error: 'unknown_type' }
 }

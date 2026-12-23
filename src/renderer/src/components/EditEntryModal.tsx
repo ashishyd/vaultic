@@ -293,6 +293,7 @@ function Field({
         )}
       </div>
       <input
+        aria-label={label}
         type={type}
         value={value}
         onChange={(e) => onChange(e.target.value)}

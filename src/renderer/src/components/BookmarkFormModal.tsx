@@ -187,7 +187,7 @@ export function BookmarkFormModal({ id, onClose }: BookmarkFormModalProps): JSX.
                 {id ? 'Link' : 'Link(s)'}
               </label>
               {id ? (
-                <input
+                <input aria-label="Link"
                   autoFocus
                   type="text"
                   value={url}
@@ -196,7 +196,7 @@ export function BookmarkFormModal({ id, onClose }: BookmarkFormModalProps): JSX.
                   className={inputCls}
                 />
               ) : (
-                <textarea
+                <textarea aria-label="Links, one per line"
                   autoFocus
                   rows={3}
                   value={url}
@@ -214,11 +214,11 @@ export function BookmarkFormModal({ id, onClose }: BookmarkFormModalProps): JSX.
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-vt-muted">Title (optional)</label>
-              <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
+              <input aria-label="Title (optional)" type="text" value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-vt-muted">Folder (optional)</label>
-              <input
+              <input aria-label="Folder (optional)"
                 type="text"
                 list="bookmark-folder-options"
                 value={folder}

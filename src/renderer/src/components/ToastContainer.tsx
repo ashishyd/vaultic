@@ -10,15 +10,15 @@ export function ToastContainer(): JSX.Element {
   const { toasts, remove } = useToastStore()
 
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-[100] flex flex-col gap-2">
+    <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-4 right-4 z-[100] flex flex-col gap-2">
       {toasts.map((toast) => (
         <div
           key={toast.id}
           className={`pointer-events-auto flex items-center gap-3 rounded-lg border px-4 py-2 text-sm shadow-2xl ${TONE_STYLES[toast.tone]}`}
         >
-          <span className="cursor-pointer" onClick={() => remove(toast.id)}>
+          <button type="button" title="Dismiss" className="text-left" onClick={() => remove(toast.id)}>
             {toast.message}
-          </span>
+          </button>
           {toast.action && (
             <button
               onClick={() => {

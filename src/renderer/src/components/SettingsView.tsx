@@ -6,7 +6,7 @@ import { useVaultStore } from '../stores/vault-store'
 import { PageHeader } from './PageHeader'
 import { ModalBackdrop } from './ModalBackdrop'
 import { useEscapeKey } from '../lib/use-escape-key'
-import type { StorageInfo } from '../../../preload/api-types'
+import type { AppSettings, StorageInfo } from '../../../preload/api-types'
 
 const AUTO_LOCK_OPTIONS: Array<{ label: string; minutes: number }> = [
   { label: 'Never', minutes: 0 },
@@ -64,7 +64,11 @@ export function SettingsView(): JSX.Element {
   const setSection = useVaultStore((s) => s.setSection)
   // A restore replaces the vault, so leave the page like the old modal's close did.
   const onClose = (): void => setSection('logins')
-  const [autoLockMinutes, setAutoLockMinutes] = useState(5)
+  const [settings, setSettings] = useState<AppSettings>({
+    autoLockMinutes: 5,
+    passwordStyle: 'characters',
+    passwordLength: 20
+  })
   const [loading, setLoading] = useState(true)
   const [activeSection, setActiveSection] = useState(SECTION_TITLES[0])
   const [saving, setSaving] = useState(false)
@@ -108,9 +112,9 @@ export function SettingsView(): JSX.Element {
       window.vaultAPI.getAppInfo(),
       window.vaultAPI.getBridgeInfo(),
       window.vaultAPI.getLaunchAtLogin()
-    ]).then(([settings, cached, info, appInfo, bridge, launch]) => {
+    ]).then(([loaded, cached, info, appInfo, bridge, launch]) => {
       if (!cancelled) {
-        setAutoLockMinutes(settings.autoLockMinutes)
+        setSettings(loaded)
         setHasCachedKey(cached)
         setStorage(info)
         setAppVersion(appInfo.version)
@@ -144,11 +148,12 @@ export function SettingsView(): JSX.Element {
   useEscapeKey(() => setShowCloudRestore(false), showCloudRestore)
   useEscapeKey(() => setShowRestore(false), showRestore)
 
-  async function handleChange(minutes: number): Promise<void> {
-    setAutoLockMinutes(minutes)
+  async function handleChange(patch: Partial<AppSettings>): Promise<void> {
+    const next = { ...settings, ...patch }
+    setSettings(next)
     setSaving(true)
     try {
-      await window.vaultAPI.setSettings({ autoLockMinutes: minutes })
+      await window.vaultAPI.setSettings(next)
       push('Settings saved', 'success')
     } finally {
       setSaving(false)
@@ -350,11 +355,11 @@ export function SettingsView(): JSX.Element {
         ) : (
           <div className="flex flex-col gap-6">
             <SettingGroup title="Security">
-              <SettingRow title="Auto-lock after inactivity" description="Clears the key from memory. Touch ID still works after.">
+              <SettingRow title="Auto-lock after inactivity" description="Also locks on sleep and screen lock. Touch ID still works after.">
                 <select
-                  value={autoLockMinutes}
+                  value={settings.autoLockMinutes}
                   disabled={saving}
-                  onChange={(e) => void handleChange(Number(e.target.value))}
+                  onChange={(e) => void handleChange({ autoLockMinutes: Number(e.target.value) })}
                   className="rounded-lg border border-vt-border bg-vt-surface2 px-3 py-2 text-sm outline-none focus:border-vt-teal disabled:opacity-50"
                 >
                   {AUTO_LOCK_OPTIONS.map((opt) => (
@@ -363,6 +368,33 @@ export function SettingsView(): JSX.Element {
                     </option>
                   ))}
                 </select>
+              </SettingRow>
+              <SettingRow title="Generated passwords" description="Used wherever Vaultic suggests a password.">
+                <select
+                  aria-label="Password style"
+                  value={settings.passwordStyle}
+                  disabled={saving}
+                  onChange={(e) => void handleChange({ passwordStyle: e.target.value as AppSettings['passwordStyle'] })}
+                  className="rounded-lg border border-vt-border bg-vt-surface2 px-3 py-2 text-sm outline-none focus:border-vt-teal disabled:opacity-50"
+                >
+                  <option value="characters">Random characters</option>
+                  <option value="words">Five words</option>
+                </select>
+                {settings.passwordStyle === 'characters' && (
+                  <select
+                    aria-label="Password length"
+                    value={settings.passwordLength}
+                    disabled={saving}
+                    onChange={(e) => void handleChange({ passwordLength: Number(e.target.value) })}
+                    className="rounded-lg border border-vt-border bg-vt-surface2 px-3 py-2 text-sm outline-none focus:border-vt-teal disabled:opacity-50"
+                  >
+                    {[12, 16, 20, 28, 40].map((n) => (
+                      <option key={n} value={n}>
+                        {n} characters
+                      </option>
+                    ))}
+                  </select>
+                )}
               </SettingRow>
               <SettingRow
                 title="Touch ID unlock"
@@ -417,7 +449,7 @@ export function SettingsView(): JSX.Element {
                   }}
                 />
               </SettingRow>
-              <SettingRow title="Bridge token" description={bridgeToken || '…'} mono>
+              <SettingRow title="Bridge token" description={bridgeToken ? `•••• •••• ${bridgeToken.slice(-4)}` : '…'} mono>
                 <button
                   onClick={() => void handleCopyToken()}
                   className="rounded-lg border border-vt-border px-3 py-1.5 text-sm hover:bg-vt-surface2"
@@ -483,7 +515,7 @@ export function SettingsView(): JSX.Element {
                   {null}
                 </SettingRow>
               )}
-              <SettingRow title="Local backup file" description="Save or restore an encrypted copy of the vault.">
+              <SettingRow title="Local backup file" description="Save or restore an encrypted copy. Vaultic also keeps the last 7 days of copies, which Restore opens first.">
                 <button
                   onClick={() => void handleBackup()}
                   disabled={busy}
@@ -549,21 +581,21 @@ export function SettingsView(): JSX.Element {
           >
             <h3 className="mb-3 text-sm font-semibold">Change master password</h3>
             <div className="flex flex-col gap-2">
-              <input
+              <input aria-label="Current password"
                 type="password"
                 placeholder="Current password"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 className="w-full rounded-lg border border-vt-border bg-vt-surface2 px-3 py-2 text-sm outline-none focus:border-vt-teal"
               />
-              <input
+              <input aria-label="New password"
                 type="password"
                 placeholder="New password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 className="w-full rounded-lg border border-vt-border bg-vt-surface2 px-3 py-2 text-sm outline-none focus:border-vt-teal"
               />
-              <input
+              <input aria-label="Confirm new password"
                 type="password"
                 placeholder="Confirm new password"
                 value={confirmNewPassword}
@@ -572,7 +604,7 @@ export function SettingsView(): JSX.Element {
               />
               {storage?.recoveryEnabled && (
                 <>
-                  <input
+                  <input aria-label="Recovery passphrase (to keep recovery)"
                     type="password"
                     placeholder="Recovery passphrase (to keep recovery)"
                     value={recoveryPassphrase}
@@ -619,7 +651,7 @@ export function SettingsView(): JSX.Element {
               This replaces your current vault with the last cloud sync. You&apos;ll be locked out and must unlock
               with that backup&apos;s master password.
             </p>
-            <input
+            <input aria-label="Cloud backup master password"
               type="password"
               placeholder="Cloud backup master password"
               value={cloudRestorePassword}
@@ -663,7 +695,7 @@ export function SettingsView(): JSX.Element {
               This replaces your current vault. You&apos;ll be locked out and must unlock with the backup&apos;s
               master password.
             </p>
-            <input
+            <input aria-label="Backup master password"
               type="password"
               placeholder="Backup master password"
               value={restorePassword}

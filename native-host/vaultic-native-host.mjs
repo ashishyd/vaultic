@@ -124,7 +124,8 @@ async function handle(msg) {
       password: msg.password,
       url: msg.url
     })
-    return { ok: result.status === 201, status: result.status, ...result.data }
+    // 200 when an existing login's password was updated, 201 for a new one.
+    return { ok: result.status === 200 || result.status === 201, status: result.status, ...result.data }
   }
   if (type === 'saveBookmark') {
     const result = await bridgeRequest(config, 'POST', '/v1/bookmarks', {
@@ -135,6 +136,14 @@ async function handle(msg) {
       imageUrl: msg.imageUrl
     })
     return { ok: result.status === 201 || result.status === 200, status: result.status, ...result.data }
+  }
+  if (type === 'queueKey') {
+    const result = await bridgeRequest(config, 'GET', '/v1/queue/key')
+    return { ok: result.status === 200, status: result.status, ...result.data }
+  }
+  if (type === 'applyQueue') {
+    const result = await bridgeRequest(config, 'POST', '/v1/queue', { items: msg.items })
+    return { ok: result.status === 200, status: result.status, ...result.data }
   }
   return { ok: false, error: 'unknown_type' }
 }

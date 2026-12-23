@@ -146,7 +146,7 @@ export function LabelManagerModal({ onClose }: LabelManagerModalProps): JSX.Elem
         <div className="border-t border-vt-border pt-4">
           <label className="mb-1 block text-xs font-medium text-vt-muted">New label</label>
           <div className="flex gap-2">
-            <input
+            <input aria-label="New label name"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleAdd()}

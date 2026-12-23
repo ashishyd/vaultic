@@ -5,9 +5,12 @@ import { join } from 'path'
 export interface AppSettings {
   /** Minutes of inactivity before the vault auto-locks. 0 = never. */
   autoLockMinutes: number
+  /** Generator output: random characters, or five dictionary words. */
+  passwordStyle: 'characters' | 'words'
+  passwordLength: number
 }
 
-const DEFAULT_SETTINGS: AppSettings = { autoLockMinutes: 5 }
+const DEFAULT_SETTINGS: AppSettings = { autoLockMinutes: 5, passwordStyle: 'characters', passwordLength: 20 }
 
 function settingsPath(): string {
   return join(app.getPath('userData'), 'settings.json')

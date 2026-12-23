@@ -218,7 +218,14 @@ export function CommandPalette({ onClose, onNavigate, onSettings, onLock }: Comm
       ok = await window.vaultAPI.copyLoginPassword(item.id)
       label = 'password'
     } else if (item.kind === 'recovery') {
-      ok = await window.vaultAPI.copyRecoveryCode(item.id, 0)
+      const entry = useVaultStore.getState().recoveryCodes.find((r) => r.id === item.id)
+      const index = Array.from({ length: entry?.codeCount ?? 0 }, (_, i) => i).find((i) => !entry?.usedIndexes.includes(i))
+      if (index === undefined) {
+        push('All recovery codes for this service are used', 'error')
+        return
+      }
+      ok = await window.vaultAPI.copyRecoveryCode(item.id, index)
+      if (ok) await useVaultStore.getState().refresh()
       label = 'recovery code'
     } else if (item.kind === 'bookmark') {
       ok = await window.vaultAPI.openBookmark(item.id)
@@ -258,7 +265,7 @@ export function CommandPalette({ onClose, onNavigate, onSettings, onLock }: Comm
         className="w-full max-w-xl rounded-2xl border border-vt-border bg-vt-surface shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <input
+        <input aria-label="Search everything… (Enter to copy / run)"
           ref={inputRef}
           value={query}
           onChange={(e) => setQuery(e.target.value)}

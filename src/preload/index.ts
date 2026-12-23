@@ -67,6 +67,9 @@ const vaultAPI: VaultAPI = {
   restoreSecureNote: (id) => ipcRenderer.invoke('vault:restoreSecureNote', id),
 
   revealApiKeyValue: (id) => ipcRenderer.invoke('vault:revealApiKeyValue', id),
+  revealPasswordHistory: (id) => ipcRenderer.invoke('vault:revealPasswordHistory', id),
+  setRecoveryCodeUsed: (id, index, used) => ipcRenderer.invoke('vault:setRecoveryCodeUsed', id, index, used),
+  openLogin: (id) => ipcRenderer.invoke('vault:openLogin', id),
   revealLoginPassword: (id) => ipcRenderer.invoke('vault:revealLoginPassword', id),
   revealRecoveryCodes: (id) => ipcRenderer.invoke('vault:revealRecoveryCodes', id),
   revealSecureNoteContent: (id) => ipcRenderer.invoke('vault:revealSecureNoteContent', id),

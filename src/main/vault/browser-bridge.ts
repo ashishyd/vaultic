@@ -1,10 +1,11 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'http'
-import { randomBytes } from 'crypto'
+import { randomBytes, timingSafeEqual } from 'crypto'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import { app } from 'electron'
 import { vaultStore } from './vault-store'
-import { biometricGate } from './biometric'
+import { requireAuth } from './require-auth'
+import { copyWithAutoClear } from './clipboard'
 import { hostnameOf, hostsMatch } from './url-match'
 import { fetchImageAsDataUrl } from './link-preview'
 
@@ -14,6 +15,11 @@ export const BRIDGE_HOST = '127.0.0.1'
 const NATIVE_HOST_NAME = 'com.vaultic.browser'
 /** Stable Chrome extension ID (from extension/manifest.json key). */
 export const EXTENSION_ID = 'lpeabbfkhjldbhilgbjoieaiofamefgf'
+
+const MAX_BODY_BYTES = 1024 * 1024
+const MAX_QUEUE_ITEMS = 100
+
+let applyingQueue = false
 
 let server: Server | null = null
 
@@ -37,7 +43,12 @@ export function getOrCreateBridgeToken(): string {
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
-    req.on('data', (c) => chunks.push(c))
+    let size = 0
+    req.on('data', (c: Buffer) => {
+      size += c.length
+      if (size > MAX_BODY_BYTES) req.destroy(new Error('body too large'))
+      else chunks.push(c)
+    })
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
     req.on('error', reject)
   })
@@ -67,20 +78,10 @@ function authOk(req: IncomingMessage, token: string): boolean {
   const header = req.headers.authorization
   if (!header) return false
   const match = /^Bearer\s+(.+)$/i.exec(header)
-  return Boolean(match && match[1] === token)
-}
-
-async function promptMasterPasswordFallback(reason: string): Promise<boolean> {
-  // When Touch ID is unavailable, allow through if vault is unlocked —
-  // browser fills already require an unlocked vault + bearer token.
-  // Touch ID still gates when available.
-  const { isBiometricsAvailable, promptBiometrics } = await import('./biometric')
-  if (!isBiometricsAvailable()) return true
-  return promptBiometrics(reason)
-}
-
-async function requireBridgeAuth(reason: string): Promise<boolean> {
-  return biometricGate(reason, () => promptMasterPasswordFallback(reason))
+  if (!match) return false
+  const given = Buffer.from(match[1])
+  const expected = Buffer.from(token)
+  return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
 async function handleRequest(
@@ -135,6 +136,7 @@ async function handleRequest(
     })
     sendJson(res, 200, {
       host,
+      queueKeyId: vaultStore.queueKeyId,
       logins: matches.map((l) => ({
         id: l.id,
         service: l.service,
@@ -156,7 +158,7 @@ async function handleRequest(
       return
     }
     const site = hostnameOf(target.url)
-    const ok = await requireBridgeAuth(`fill the ${target.service} login${site ? ` for ${site}` : ''} in Chrome`)
+    const ok = await requireAuth(`fill the ${target.service} login${site ? ` for ${site}` : ''} in Chrome`)
     if (!ok) {
       sendJson(res, 403, { error: 'auth_declined' })
       return
@@ -175,6 +177,7 @@ async function handleRequest(
         totp = undefined
       }
     }
+    if (totp) await copyWithAutoClear(totp)
     sendJson(res, 200, {
       id: login.id,
       service: login.service,
@@ -187,11 +190,6 @@ async function handleRequest(
   }
 
   if (url.pathname === '/v1/logins' && req.method === 'POST') {
-    const ok = await requireBridgeAuth('save login from Chrome')
-    if (!ok) {
-      sendJson(res, 403, { error: 'auth_declined' })
-      return
-    }
     let body: {
       service?: string
       username?: string
@@ -211,14 +209,91 @@ async function handleRequest(
     }
     const host = hostnameOf(body.url)
     const service = (body.service || host || 'Saved login').trim()
+    const username = (body.username || '').trim()
+    // Same site and username means a changed password, not a second login. Exact host only, never a suffix.
+    const sameSite = vaultStore
+      .listLogins()
+      .filter((l) => host !== null && hostnameOf(l.url) === host && l.username.toLowerCase() === username.toLowerCase())
+    const existing = username && sameSite.length === 1 ? sameSite[0] : null
+
+    const ok = await requireAuth(
+      existing ? `update the password for ${existing.service} on ${host}` : `save a login for ${host ?? service} from Chrome`
+    )
+    if (!ok) {
+      sendJson(res, 403, { error: 'auth_declined' })
+      return
+    }
+    if (existing) {
+      // The old password moves to history.
+      await vaultStore.updateLoginPassword(existing.id, body.password)
+      sendJson(res, 200, { id: existing.id, service: existing.service, username: existing.username, updated: true })
+      return
+    }
     const summary = await vaultStore.addLogin({
       service,
-      username: (body.username || '').trim(),
+      username,
       password: body.password,
       url: body.url?.trim() || undefined,
       notes: body.notes?.trim() || undefined
     })
     sendJson(res, 201, { id: summary.id, service: summary.service, username: summary.username })
+    return
+  }
+
+  // Public half only, so no prompt: it lets the extension encrypt saves made while Vaultic is closed.
+  if (url.pathname === '/v1/queue/key' && req.method === 'GET') {
+    sendJson(res, 200, await vaultStore.getQueuePublicKey())
+    return
+  }
+
+  if (url.pathname === '/v1/queue' && req.method === 'POST') {
+    let body: { items?: Array<{ id: string }> }
+    try {
+      body = JSON.parse(await readBody(req))
+    } catch {
+      sendJson(res, 400, { error: 'invalid_json' })
+      return
+    }
+    const items = body?.items
+    if (!Array.isArray(items) || items.length > MAX_QUEUE_ITEMS || !items.every((i) => typeof i?.id === 'string')) {
+      sendJson(res, 400, { error: 'invalid_items' })
+      return
+    }
+    // One prompt at a time, whatever Chrome sends.
+    if (applyingQueue) {
+      sendJson(res, 409, { error: 'busy' })
+      return
+    }
+    applyingQueue = true
+    let added: Awaited<ReturnType<typeof vaultStore.applyQueuedSaves>> = []
+    try {
+      const { saves, results } = vaultStore.decryptQueuedItems(items)
+      if (saves.length > 0) {
+        // Prompt even when nothing would change: a silent "already saved" would confirm password guesses.
+        if (!(await requireAuth(vaultStore.describeQueuedSaves(saves)))) {
+          sendJson(res, 403, { error: 'auth_declined' })
+          return
+        }
+        if (!vaultStore.isUnlocked) {
+          locked(res)
+          return
+        }
+        added = await vaultStore.applyQueuedSaves(saves)
+      }
+      sendJson(res, 200, { results })
+    } finally {
+      applyingQueue = false
+    }
+    // After the reply, so a slow image can't hold up the sync. Best-effort: the vault may lock meanwhile.
+    for (const b of added) {
+      if (!b.description && !b.imageUrl) continue
+      try {
+        const image = b.imageUrl ? await fetchImageAsDataUrl(b.imageUrl, b.url) : undefined
+        await vaultStore.saveBookmarkPreview(b.id, { title: b.title, description: b.description, image })
+      } catch {
+        /* the bookmark itself is saved */
+      }
+    }
     return
   }
 
@@ -251,9 +326,15 @@ async function handleRequest(
       sendJson(res, 404, { error: 'not_found' })
       return
     }
-    // The caller's description is shown in the Touch ID prompt, so strip control chars and cap its length.
-    const what = String(body.reason ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 120).trim()
-    const ok = await requireBridgeAuth(`inject ${keys.length} API keys ${what ? `to ${what}` : 'into a command'}`)
+    // The caller's description is shown in the auth prompt, so strip control chars.
+    const clean = String(body.reason ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
+    // Refuse rather than truncate: the user must see all of what they approve.
+    if (clean.length > 600) {
+      sendJson(res, 400, { error: 'reason_too_long' })
+      return
+    }
+    const what = clean
+    const ok = await requireAuth(`inject ${keys.length} API keys ${what ? `to ${what}` : 'into a command'}`)
     if (!ok) {
       sendJson(res, 403, { error: 'auth_declined' })
       return
@@ -269,7 +350,7 @@ async function handleRequest(
   }
 
   if (url.pathname === '/v1/bookmarks' && req.method === 'POST') {
-    const ok = await requireBridgeAuth('save bookmark from Chrome')
+    const ok = await requireAuth('save bookmark from Chrome')
     if (!ok) {
       sendJson(res, 403, { error: 'auth_declined' })
       return

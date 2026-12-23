@@ -21,7 +21,7 @@ export function PageHeader({ title, searchPlaceholder, actions }: PageHeaderProp
     <div className="flex flex-wrap items-center gap-4 border-b border-vt-border px-7 py-5">
       <h1 className="shrink-0 text-xl font-semibold">{title}</h1>
       {searchPlaceholder && (
-        <input
+        <input aria-label={searchPlaceholder}
           ref={inputRef}
           value={search}
           onChange={(e) => setSearch(e.target.value)}

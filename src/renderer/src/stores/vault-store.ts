@@ -50,7 +50,24 @@ export const useVaultStore = create<VaultUIState>((set) => ({
   bookmarks: [],
   sensitiveFolders: [],
   bookmarkPreviewBackfillTriggered: false,
-  setUnlocked: (v) => set((s) => ({ unlocked: v, bookmarkPreviewBackfillTriggered: v ? false : s.bookmarkPreviewBackfillTriggered })),
+  setUnlocked: (v) =>
+    set((s) =>
+      v
+        ? { unlocked: true, bookmarkPreviewBackfillTriggered: false }
+        : {
+            // Locked: drop every list so nothing from the vault stays in renderer memory.
+            unlocked: false,
+            bookmarkPreviewBackfillTriggered: s.bookmarkPreviewBackfillTriggered,
+            apiKeys: [],
+            logins: [],
+            labels: [],
+            recoveryCodes: [],
+            secureNotes: [],
+            bookmarks: [],
+            sensitiveFolders: [],
+            search: ''
+          }
+    ),
   setHasVault: (v) => set({ hasVault: v }),
   setSection: (s) => set({ section: s, search: '' }),
   setSearch: (q) => set({ search: q }),

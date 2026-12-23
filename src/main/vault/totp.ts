@@ -18,40 +18,63 @@ export function decodeBase32(secret: string): Buffer {
   return Buffer.from(bytes)
 }
 
-/** Extract a base32 secret from a raw secret or otpauth:// URI. */
+interface TotpParams {
+  secret: string
+  algorithm: 'sha1' | 'sha256' | 'sha512'
+  digits: number
+  period: number
+}
+
+function parseOtpauth(input: string): TotpParams | null {
+  try {
+    const q = new URL(input).searchParams
+    const secret = q.get('secret')?.replace(/\s+/g, '').toUpperCase()
+    if (!secret) return null
+    const algorithm = (q.get('algorithm') ?? 'sha1').toLowerCase()
+    const digits = Number(q.get('digits') ?? 6)
+    const period = Number(q.get('period') ?? 30)
+    if (algorithm !== 'sha1' && algorithm !== 'sha256' && algorithm !== 'sha512') return null
+    if (!Number.isInteger(digits) || digits < 6 || digits > 8) return null
+    if (!Number.isInteger(period) || period < 1) return null
+    return { secret, algorithm, digits, period }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Returns what to store: the bare base32 secret, or a canonical otpauth:// URI when the site uses
+ * a non-default algorithm, digit count or period.
+ */
 export function normalizeTotpSecret(input: string): string | null {
   const trimmed = input.trim()
   if (!trimmed) return null
   if (trimmed.toLowerCase().startsWith('otpauth://')) {
-    try {
-      const url = new URL(trimmed)
-      const secret = url.searchParams.get('secret')
-      return secret ? secret.replace(/\s+/g, '').toUpperCase() : null
-    } catch {
-      return null
-    }
+    const p = parseOtpauth(trimmed)
+    if (!p) return null
+    if (p.algorithm === 'sha1' && p.digits === 6 && p.period === 30) return p.secret
+    return `otpauth://totp/?secret=${p.secret}&algorithm=${p.algorithm.toUpperCase()}&digits=${p.digits}&period=${p.period}`
   }
   const cleaned = trimmed.replace(/\s+/g, '').toUpperCase()
   if (!/^[A-Z2-7]+=*$/.test(cleaned)) return null
   return cleaned.replace(/=+$/, '')
 }
 
-export function generateTotpCode(
-  secretBase32: string,
-  nowMs = Date.now(),
-  stepSeconds = 30,
-  digits = 6
-): { code: string; remainingSeconds: number } {
-  const key = decodeBase32(secretBase32)
-  if (key.length === 0) throw new Error('Invalid TOTP secret')
-  const counter = Math.floor(nowMs / 1000 / stepSeconds)
-  const remainingSeconds = stepSeconds - (Math.floor(nowMs / 1000) % stepSeconds)
+export function generateTotpCode(stored: string, nowMs = Date.now()): { code: string; remainingSeconds: number } {
+  const params = stored.startsWith('otpauth://')
+    ? parseOtpauth(stored)
+    : ({ secret: stored, algorithm: 'sha1', digits: 6, period: 30 } as const)
+  const key = params ? decodeBase32(params.secret) : Buffer.alloc(0)
+  if (!params || key.length === 0) throw new Error('Invalid TOTP secret')
+  const { algorithm, digits, period } = params
+  const counter = Math.floor(nowMs / 1000 / period)
+  const remainingSeconds = period - (Math.floor(nowMs / 1000) % period)
 
   const buf = Buffer.alloc(8)
   buf.writeUInt32BE(Math.floor(counter / 0x100000000), 0)
   buf.writeUInt32BE(counter & 0xffffffff, 4)
 
-  const hmac = createHmac('sha1', key).update(buf).digest()
+  const hmac = createHmac(algorithm, key).update(buf).digest()
   const offset = hmac[hmac.length - 1] & 0x0f
   const binary =
     ((hmac[offset] & 0x7f) << 24) |

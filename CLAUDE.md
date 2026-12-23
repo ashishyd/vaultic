@@ -77,14 +77,15 @@ build/ assets/               icons. out/ and dist/ are build output, never edit.
 ```bash
 npm install          # also rebuilds keytar for Electron (postinstall)
 npm run dev          # run the app with hot reload
-npm run typecheck    # tsc for main+preload, then renderer. The only automated check.
+npm run typecheck    # tsc for main+preload, then renderer
+npm test             # node:test over tests/, bundled with esbuild; uses a throwaway vault folder
 npm run build        # compile to out/
 npm run start        # preview the built app
 npm run dist:mac     # build, package, REPLACE /Applications/Vaultic.app, delete dist/
 npm run extension:open   # opens chrome://extensions and the extension folder
 ```
 
-- There are no tests, no linter, no formatter and no CI. Do not claim "tests pass". Do not add a test framework or ESLint unless asked.
+- Tests cover saving, restore, CSV, URL matching, one-time codes and scoring only. No UI tests, linter, formatter or CI. Do not add a test framework or ESLint unless asked.
 - The extension has no build. Edit the files, then reload it at `chrome://extensions`. A changed `manifest.json` needs that reload; content scripts also need the page reloaded.
 - Treat `npm run dev` as opening the real vault: the dev and installed app resolve to the same `userData` folder on a normal macOS disk. Never test delete, restore, empty-trash, change-password or cloud pull against it without asking.
 - If the installed app is running (it can launch at login), dev cannot bind port 17843 and the bridge belongs to the installed app.

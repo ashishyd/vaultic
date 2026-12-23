@@ -1,4 +1,5 @@
 import { randomInt } from 'crypto'
+import { readFileSync } from 'fs'
 
 export type Strength = 'weak' | 'fair' | 'strong'
 
@@ -46,17 +47,22 @@ const COMMON_PASSWORDS = new Set([
 export function scorePassword(password: string): Strength {
   if (!password) return 'weak'
   const lower = password.toLowerCase()
-  if (COMMON_PASSWORDS.has(lower)) return 'weak'
+  // "Password2024!!" is still "password": judge the letters without the padding around them.
+  const core = lower.replace(/^[^a-z]+|[^a-z]+$/g, '')
+  if (COMMON_PASSWORDS.has(lower) || COMMON_PASSWORDS.has(core)) return 'weak'
 
-  const hasLower = /[a-z]/.test(password)
-  const hasUpper = /[A-Z]/.test(password)
-  const hasDigit = /\d/.test(password)
-  const hasSymbol = /[^a-zA-Z0-9]/.test(password)
-  const classCount = [hasLower, hasUpper, hasDigit, hasSymbol].filter(Boolean).length
+  let pool = 0
+  if (/[a-z]/.test(password)) pool += 26
+  if (/[A-Z]/.test(password)) pool += 26
+  if (/\d/.test(password)) pool += 10
+  if (/[^a-zA-Z0-9]/.test(password)) pool += 33
 
-  if (password.length >= 14 && classCount >= 3) return 'strong'
-  if (password.length >= 10 && classCount >= 2) return 'fair'
-  if (password.length >= 8 && classCount >= 2) return 'fair'
+  // Repeats add little: collapse runs, and cap the length by how many different characters there are.
+  const effective = Math.min(password.replace(/(.)\1+/g, '$1').length, new Set(password).size * 2.5)
+  const bits = effective * Math.log2(pool)
+
+  if (bits >= 70) return 'strong'
+  if (bits >= 45) return 'fair'
   return 'weak'
 }
 
@@ -105,4 +111,15 @@ export function generateStrongPassword(length = 20): string {
     ;[chars[i], chars[j]] = [chars[j], chars[i]]
   }
   return chars.join('')
+}
+
+let words: string[] | null = null
+
+/** Five words from the macOS dictionary (tens of thousands of candidates, so about 15 bits a word). */
+export function generatePassphrase(count = 5): string {
+  words ??= readFileSync('/usr/share/dict/words', 'utf8')
+    .split('\n')
+    .filter((w) => /^[a-z]{4,8}$/.test(w))
+  const list = words
+  return Array.from({ length: count }, () => list[randomInt(list.length)]).join('-')
 }

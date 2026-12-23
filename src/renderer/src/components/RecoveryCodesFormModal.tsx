@@ -142,7 +142,7 @@ export function RecoveryCodesFormModal({ id, onClose }: RecoveryCodesFormModalPr
           <div className="flex flex-col gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-vt-muted">Service</label>
-              <input
+              <input aria-label="Service"
                 type="text"
                 value={service}
                 onChange={(e) => setService(e.target.value)}
@@ -164,7 +164,7 @@ export function RecoveryCodesFormModal({ id, onClose }: RecoveryCodesFormModalPr
                   </button>
                 )}
               </div>
-              <textarea
+              <textarea aria-label="Recovery codes, one per line"
                 value={codesText}
                 onChange={(e) => setCodesText(e.target.value)}
                 rows={8}
@@ -174,7 +174,7 @@ export function RecoveryCodesFormModal({ id, onClose }: RecoveryCodesFormModalPr
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-vt-muted">Notes (optional)</label>
-              <input
+              <input aria-label="Notes (optional)"
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}

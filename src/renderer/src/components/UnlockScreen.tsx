@@ -143,7 +143,7 @@ export function UnlockScreen({ hasVault, onUnlocked }: UnlockScreenProps): JSX.E
           <form onSubmit={handleUnlockWithRecovery} className="flex flex-col gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-vt-muted">Recovery passphrase</label>
-              <input
+              <input aria-label="Recovery passphrase"
                 autoFocus
                 type="password"
                 value={recoveryPassphrase}
@@ -177,7 +177,7 @@ export function UnlockScreen({ hasVault, onUnlocked }: UnlockScreenProps): JSX.E
             <label className="mb-1 block text-xs font-medium text-vt-muted">
               {hasVault ? 'Master password' : 'Create a master password'}
             </label>
-            <input
+            <input aria-label={hasVault ? 'Master password' : 'Create a master password'}
               autoFocus
               type="password"
               value={password}
@@ -190,7 +190,7 @@ export function UnlockScreen({ hasVault, onUnlocked }: UnlockScreenProps): JSX.E
           {!hasVault && (
             <div>
               <label className="mb-1 block text-xs font-medium text-vt-muted">Confirm password</label>
-              <input
+              <input aria-label="Confirm password"
                 type="password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}

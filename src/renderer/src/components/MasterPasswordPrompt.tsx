@@ -57,7 +57,7 @@ export function MasterPasswordPrompt(): JSX.Element | null {
   if (!request) return null
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50">
+    <div role="dialog" aria-modal="true" aria-label="Confirm master password" className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50">
       <div
         className="w-full max-w-sm rounded-2xl border border-vt-border bg-vt-surface p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -74,7 +74,7 @@ export function MasterPasswordPrompt(): JSX.Element | null {
           }}
           className="flex flex-col gap-3"
         >
-          <input
+          <input aria-label="Master password"
             ref={inputRef}
             type="password"
             autoComplete="current-password"

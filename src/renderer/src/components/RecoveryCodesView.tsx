@@ -54,7 +54,13 @@ export function RecoveryCodesView({ onEdit, onAdd, onScan }: RecoveryCodesViewPr
 
   async function handleCopyCode(entryId: string, index: number): Promise<void> {
     const ok = await window.vaultAPI.copyRecoveryCode(entryId, index)
-    push(ok ? 'Copied to clipboard' : 'Authentication failed or was cancelled', ok ? 'success' : 'error')
+    push(ok ? 'Copied and marked as used' : 'Authentication failed or was cancelled', ok ? 'success' : 'error')
+    if (ok) await refresh()
+  }
+
+  async function handleMarkUnused(entryId: string, index: number): Promise<void> {
+    await window.vaultAPI.setRecoveryCodeUsed(entryId, index, false)
+    await refresh()
   }
 
   async function handleConfirmDelete(): Promise<void> {
@@ -169,7 +175,7 @@ export function RecoveryCodesView({ onEdit, onAdd, onScan }: RecoveryCodesViewPr
                 {revealed.get(sel.id) ? (
                   <>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs text-vt-muted">Click a code to copy it. The clipboard clears after 30 seconds.</span>
+                      <span className="text-xs text-vt-muted">Click a code to copy it and mark it used. The clipboard clears after 30 seconds.</span>
                       <button
                         onClick={() => toggleReveal(sel.id)}
                         className="ml-auto rounded-lg border border-vt-border px-3 py-1.5 text-sm text-vt-muted hover:bg-vt-surface2"
@@ -178,17 +184,31 @@ export function RecoveryCodesView({ onEdit, onAdd, onScan }: RecoveryCodesViewPr
                       </button>
                     </div>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      {(revealed.get(sel.id) ?? []).map((code, i) => (
-                        <button
-                          key={i}
-                          onClick={() => handleCopyCode(sel.id, i)}
-                          title="Copy code"
-                          className="flex items-center justify-between gap-2 rounded-lg border border-vt-border bg-vt-surface2 px-2.5 py-1.5 text-left font-mono text-xs hover:border-vt-teal"
-                        >
-                          {code}
-                          <CopyIcon size={12} className="shrink-0 text-vt-muted" />
-                        </button>
-                      ))}
+                      {(revealed.get(sel.id) ?? []).map((code, i) => {
+                        const used = sel.usedIndexes.includes(i)
+                        return (
+                          <div key={i} className="flex flex-col gap-1">
+                            <button
+                              onClick={() => handleCopyCode(sel.id, i)}
+                              title={used ? 'Used. Copy again' : 'Copy code'}
+                              className={`flex items-center justify-between gap-2 rounded-lg border border-vt-border bg-vt-surface2 px-2.5 py-1.5 text-left font-mono text-xs hover:border-vt-teal ${
+                                used ? 'text-vt-muted line-through' : ''
+                              }`}
+                            >
+                              {code}
+                              <CopyIcon size={12} className="shrink-0 text-vt-muted" />
+                            </button>
+                            {used && (
+                              <button
+                                onClick={() => void handleMarkUnused(sel.id, i)}
+                                className="self-start text-xs text-vt-teal hover:underline"
+                              >
+                                Mark unused
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
                     </div>
                   </>
                 ) : (

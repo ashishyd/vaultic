@@ -91,7 +91,11 @@ export function AddEntryModal({ section, onClose }: AddEntryModalProps): JSX.Ele
             setError('No valid KEY=VALUE pairs found.')
             return
           }
-          await window.vaultAPI.addApiKeys(entries)
+          // Empty means replacing existing keys was declined.
+          if ((await window.vaultAPI.addApiKeys(entries)).length === 0) {
+            setError('Could not save — authentication was declined.')
+            return
+          }
         } else {
           if (!project.trim() || !name.trim() || !value.trim()) {
             setError('Project, name, and value are required.')
@@ -178,7 +182,7 @@ export function AddEntryModal({ section, onClose }: AddEntryModalProps): JSX.Ele
               ) : (
                 <div>
                   <label className="mb-1 block text-xs font-medium text-vt-muted">Paste .env contents</label>
-                  <textarea
+                  <textarea aria-label="Paste .env contents"
                     value={bulkText}
                     onChange={(e) => setBulkText(e.target.value)}
                     rows={6}
@@ -221,7 +225,7 @@ export function AddEntryModal({ section, onClose }: AddEntryModalProps): JSX.Ele
               <label className="mb-1 block text-xs font-medium text-vt-muted">
                 Paste a list — one login per line
               </label>
-              <textarea
+              <textarea aria-label="Paste a list — one login per line"
                 value={bulkText}
                 onChange={(e) => setBulkText(e.target.value)}
                 rows={8}
@@ -295,6 +299,7 @@ function Field({
         )}
       </div>
       <input
+        aria-label={label}
         type={type}
         value={value}
         onChange={(e) => onChange(e.target.value)}

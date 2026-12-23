@@ -8,6 +8,8 @@ import { readSettings } from './vault/settings'
 import { setupTrayAndHotkey } from './tray'
 import { startBrowserBridge } from './vault/browser-bridge'
 import { installNativeMessagingHost } from './vault/native-host-install'
+import { setPromptWindowOpener } from './vault/require-auth'
+import { clearCopiedSecret, hasCopiedSecret } from './vault/clipboard'
 
 const IDLE_CHECK_INTERVAL_MS = 10_000
 
@@ -19,15 +21,32 @@ function startAutoLockWatcher(): void {
 
     const idleSeconds = powerMonitor.getSystemIdleTime()
     if (idleSeconds >= autoLockMinutes * 60) {
-      vaultStore.lock()
-      for (const win of BrowserWindow.getAllWindows()) {
-        win.webContents.send('vault:autoLocked')
-      }
+      lockAndNotify()
     }
   }, IDLE_CHECK_INTERVAL_MS)
+  // Sleep and screen lock lock the vault even when idle auto-lock is off.
+  powerMonitor.on('lock-screen', lockAndNotify)
+  powerMonitor.on('suspend', lockAndNotify)
 }
 
-function createWindow(): void {
+function lockAndNotify(): void {
+  if (!vaultStore.isUnlocked) return
+  vaultStore.lock()
+  for (const win of BrowserWindow.getAllWindows()) {
+    win.webContents.send('vault:autoLocked')
+  }
+}
+
+let main: BrowserWindow | null = null
+
+function openPromptWindow(): Promise<BrowserWindow> {
+  if (main && !main.isDestroyed()) return Promise.resolve(main)
+  const win = createWindow()
+  // shortcut: fixed wait for React to subscribe after load; replace with a renderer "ready" call if it ever misses.
+  return new Promise((resolve) => win.webContents.once('did-finish-load', () => setTimeout(() => resolve(win), 300)))
+}
+
+function createWindow(): BrowserWindow {
   const mainWindow = new BrowserWindow({
     width: 1080,
     height: 720,
@@ -42,14 +61,19 @@ function createWindow(): void {
       sandbox: false
     }
   })
+  main = mainWindow
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (/^https?:\/\//i.test(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
+  })
+  // The app is a single local page; nothing may navigate the window that holds the preload bridge.
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    if (url !== mainWindow.webContents.getURL()) e.preventDefault()
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -57,6 +81,7 @@ function createWindow(): void {
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
+  return mainWindow
 }
 
 app.whenReady().then(() => {
@@ -68,6 +93,7 @@ app.whenReady().then(() => {
 
   ensureEnvLoaded()
   registerVaultIpcHandlers()
+  setPromptWindowOpener(openPromptWindow)
   createWindow()
   startAutoLockWatcher()
   setupTrayAndHotkey()
@@ -78,6 +104,13 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+// The clipboard is async, so hold the quit until a copied secret is gone.
+app.on('will-quit', (e) => {
+  if (!hasCopiedSecret()) return
+  e.preventDefault()
+  void clearCopiedSecret().finally(() => app.quit())
 })
 
 app.on('window-all-closed', () => {

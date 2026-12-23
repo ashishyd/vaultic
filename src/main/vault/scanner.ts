@@ -37,12 +37,9 @@ export function parseEnvContent(content: string): Array<{ name: string; value: s
     const name = line.slice(0, eq).trim().replace(/^export\s+/, '')
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue
     let value = line.slice(eq + 1).trim()
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1)
-    }
+    const quoted = /^(["'])(.*)\1(\s+#.*)?$/.exec(value)
+    // An unquoted "#" after a space starts a comment; inside quotes it is part of the value.
+    value = quoted ? quoted[2] : value.replace(/\s+#.*$/, '')
     if (!value) continue
     results.push({ name, value })
   }

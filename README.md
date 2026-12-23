@@ -2,7 +2,7 @@
 
 **Your keys, kept.**
 
-Vaultic is a local-first macOS desktop app for storing API keys and login credentials — encrypted on your machine, unlocked with your master password or Touch ID, never synced anywhere.
+Vaultic is a local-first macOS desktop app for storing API keys and login credentials — encrypted on your machine, unlocked with your master password or Touch ID, with no account. Nothing is synced unless you set up the optional cloud sync, which uploads only the encrypted file.
 
 It exists to solve a specific problem: developers end up with API keys scattered across dozens of `.env` files and login credentials scattered across browsers, with no single, secure, searchable place to see "what key belongs to which project" or quickly grab a password. Vaultic isn't trying to be a cloud password manager — everything it holds stays on your disk, encrypted, under a key only you control.
 

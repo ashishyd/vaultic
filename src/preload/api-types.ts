@@ -10,6 +10,11 @@ export interface ApiKeySummary {
   expiresAt?: number
 }
 
+export interface PasswordHistoryEntry {
+  password: string
+  replacedAt: number
+}
+
 export interface LoginSummary {
   id: string
   service: string
@@ -21,6 +26,7 @@ export interface LoginSummary {
   favorite: boolean
   labelIds: string[]
   hasTotp: boolean
+  historyCount: number
 }
 
 export type TrashKind = 'key' | 'login' | 'recovery' | 'note' | 'bookmark'
@@ -69,6 +75,8 @@ export interface RecoveryCodeSummary {
   id: string
   service: string
   codeCount: number
+  /** Positions of codes already used. Not secret. */
+  usedIndexes: number[]
   notes?: string
   createdAt: number
   updatedAt: number
@@ -181,6 +189,9 @@ export type SuggestLabelsResult =
 export interface AppSettings {
   /** Minutes of inactivity before the vault auto-locks. 0 = never. */
   autoLockMinutes: number
+  /** Generator output: random characters, or five dictionary words. */
+  passwordStyle: 'characters' | 'words'
+  passwordLength: number
 }
 
 export interface VaultAPI {
@@ -293,6 +304,9 @@ export interface VaultAPI {
 
   // Biometric-gated (falls back to master-password re-prompt when Touch ID isn't available).
   revealApiKeyValue: (id: string) => Promise<string | null>
+  revealPasswordHistory: (id: string) => Promise<PasswordHistoryEntry[] | null>
+  setRecoveryCodeUsed: (id: string, index: number, used: boolean) => Promise<void>
+  openLogin: (id: string) => Promise<boolean>
   revealLoginPassword: (id: string) => Promise<string | null>
   revealRecoveryCodes: (id: string) => Promise<string[] | null>
   revealSecureNoteContent: (id: string) => Promise<string | null>

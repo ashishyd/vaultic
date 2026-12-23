@@ -6,7 +6,7 @@ import { hostnameOf } from '../lib/url'
 import { ConfirmDialog } from './ConfirmDialog'
 import { PageHeader } from './PageHeader'
 import { IconButton } from './IconButton'
-import type { PasswordAnalysis } from '../../../preload/api-types'
+import type { PasswordAnalysis, PasswordHistoryEntry } from '../../../preload/api-types'
 import { UserIcon, CopyIcon, EyeIcon, StarIcon, PlusIcon, ShieldIcon } from './icons'
 
 interface LoginListProps {
@@ -51,6 +51,20 @@ export function LoginList({ onEdit, onManageLabels, onAdd, onImportLogins }: Log
   const [activeTab, setActiveTab] = useState<LoginTab>('accounts')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [analysis, setAnalysis] = useState<Map<string, PasswordAnalysis>>(new Map())
+  const [sortBy, setSortBy] = useState<'name' | 'changed'>('name')
+  const [totp, setTotp] = useState<{ id: string; code: string; expiresAt: number } | null>(null)
+  const [history, setHistory] = useState<{ id: string; entries: PasswordHistoryEntry[] } | null>(null)
+  const [now, setNow] = useState(Date.now())
+
+  // Tick only while a code is on screen, and drop it when it expires.
+  useEffect(() => {
+    if (!totp) return
+    const timer = setInterval(() => {
+      setNow(Date.now())
+      if (Date.now() >= totp.expiresAt) setTotp(null)
+    }, 500)
+    return () => clearInterval(timer)
+  }, [totp])
 
   useEffect(() => {
     let cancelled = false
@@ -70,13 +84,19 @@ export function LoginList({ onEdit, onManageLabels, onAdd, onImportLogins }: Log
     const q = search.trim().toLowerCase()
     return logins
       .filter((l) => isFilePassword(l.username) === (activeTab === 'files'))
-      .filter((l) => !q || l.service.toLowerCase().includes(q) || l.username.toLowerCase().includes(q))
+      .filter(
+        (l) =>
+          !q ||
+          [l.service, l.username, l.url, l.notes, ...l.labelIds.map((id) => labelsById.get(id)?.name)].some((v) =>
+            v?.toLowerCase().includes(q)
+          )
+      )
       .filter((l) => activeLabelFilters.size === 0 || l.labelIds.some((id) => activeLabelFilters.has(id)))
       .sort((a, b) => {
         if (a.favorite !== b.favorite) return a.favorite ? -1 : 1
-        return a.service.localeCompare(b.service)
+        return sortBy === 'changed' ? b.updatedAt - a.updatedAt : a.service.localeCompare(b.service)
       })
-  }, [logins, search, activeLabelFilters, activeTab])
+  }, [logins, search, activeLabelFilters, activeTab, sortBy, labelsById])
 
   // Reset pagination whenever the effective filter/search changes so a new,
   // narrower result set isn't hidden behind a stale "Load more" cutoff.
@@ -98,6 +118,8 @@ export function LoginList({ onEdit, onManageLabels, onAdd, onImportLogins }: Log
     if (id === sel?.id) return
     // A revealed password must not outlive leaving its login.
     setRevealed(new Map())
+    setTotp(null)
+    setHistory(null)
     setEditingLabelsFor(null)
     setSelectedId(id)
   }
@@ -180,6 +202,35 @@ export function LoginList({ onEdit, onManageLabels, onAdd, onImportLogins }: Log
   async function handleCopyTotp(id: string): Promise<void> {
     const ok = await window.vaultAPI.copyTotpCode(id)
     push(ok ? 'Copied one-time code' : 'Authentication failed or was cancelled', ok ? 'success' : 'error')
+  }
+
+  async function handleShowTotp(id: string): Promise<void> {
+    const result = await window.vaultAPI.getTotpCode(id)
+    if (!result) {
+      push('Touch ID failed or was cancelled', 'error')
+      return
+    }
+    setNow(Date.now())
+    setTotp({ id, code: result.code, expiresAt: Date.now() + result.remainingSeconds * 1000 })
+  }
+
+  async function toggleHistory(id: string): Promise<void> {
+    if (history?.id === id) {
+      setHistory(null)
+      return
+    }
+    const entries = await window.vaultAPI.revealPasswordHistory(id)
+    if (entries) setHistory({ id, entries })
+    else push('Touch ID failed or was cancelled', 'error')
+  }
+
+  async function handleCopyOldPassword(password: string): Promise<void> {
+    await window.vaultAPI.copyToClipboard(password)
+    push('Copied to clipboard', 'success')
+  }
+
+  async function handleOpenWebsite(id: string): Promise<void> {
+    if (!(await window.vaultAPI.openLogin(id))) push('This login has no web address to open', 'error')
   }
 
   async function handleToggleFavorite(id: string, favorite: boolean): Promise<void> {
@@ -316,7 +367,16 @@ export function LoginList({ onEdit, onManageLabels, onAdd, onImportLogins }: Log
             </div>
 
             <div className="flex items-center gap-2">
-              <button
+              <select
+              aria-label="Sort logins"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'name' | 'changed')}
+              className="self-start rounded-lg border border-vt-border bg-vt-surface2 px-2 py-1 text-xs text-vt-muted outline-none focus:border-vt-teal"
+            >
+              <option value="name">Sort by name</option>
+              <option value="changed">Recently changed</option>
+            </select>
+            <button
                 onClick={toggleSelectMode}
                 className="rounded-lg px-2 py-1 text-xs text-vt-muted hover:bg-vt-surface2 hover:text-vt-text"
               >
@@ -428,7 +488,7 @@ export function LoginList({ onEdit, onManageLabels, onAdd, onImportLogins }: Log
                   </button>
                   <button
                     onClick={() => onEdit(sel.id)}
-                    className="rounded-lg bg-vt-teal px-3 py-1.5 text-sm font-medium text-vt-bg hover:brightness-110 disabled:opacity-50"
+                    className="rounded-lg border border-vt-border px-3 py-1.5 text-sm text-vt-muted hover:bg-vt-surface2"
                   >
                     Edit
                   </button>
@@ -476,20 +536,57 @@ export function LoginList({ onEdit, onManageLabels, onAdd, onImportLogins }: Log
                   <div className="flex items-center gap-3 border-b border-vt-border px-4 py-3 last:border-b-0">
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
                       <span className="text-xs text-vt-muted">One-time code</span>
-                      <span className="font-mono text-xs text-vt-muted">Copy to generate a fresh code</span>
+                      {totp?.id === sel.id ? (
+                        <span className="font-mono text-xs">
+                          {totp.code}
+                          <span className="ml-2 text-vt-muted">{Math.max(0, Math.ceil((totp.expiresAt - now) / 1000))}s</span>
+                        </span>
+                      ) : (
+                        <span className="font-mono text-xs text-vt-muted">••••••</span>
+                      )}
                     </div>
+                    <IconButton onClick={() => void handleShowTotp(sel.id)} title="Show one-time code">
+                      <EyeIcon size={14} />
+                    </IconButton>
                     <IconButton onClick={() => void handleCopyTotp(sel.id)} title="Copy one-time code" tone="teal">
                       <ShieldIcon size={14} />
                     </IconButton>
                   </div>
                 )}
                 {hostnameOf(sel.url) && (
-                  <div className="flex flex-col gap-1 px-4 py-3">
-                    <span className="text-xs text-vt-muted">Website</span>
-                    <span className="truncate text-sm">{hostnameOf(sel.url)}</span>
+                  <div className="flex items-center gap-3 px-4 py-3">
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <span className="text-xs text-vt-muted">Website</span>
+                      <span className="truncate text-sm">{hostnameOf(sel.url)}</span>
+                    </div>
+                    <button onClick={() => void handleOpenWebsite(sel.id)} className="rounded-lg border border-vt-border px-3 py-1.5 text-sm text-vt-muted hover:bg-vt-surface2">
+                      Open
+                    </button>
                   </div>
                 )}
               </div>
+
+              {sel.historyCount > 0 && (
+                <div className="flex flex-col gap-2">
+                  <button
+                    onClick={() => void toggleHistory(sel.id)}
+                    aria-expanded={history?.id === sel.id}
+                    className="self-start text-xs text-vt-teal hover:underline"
+                  >
+                    {history?.id === sel.id ? 'Hide' : 'Show'} previous passwords ({sel.historyCount})
+                  </button>
+                  {history?.id === sel.id &&
+                    history.entries.map((entry) => (
+                      <div key={entry.replacedAt} className="flex items-center gap-3 rounded-xl border border-vt-border px-4 py-2">
+                        <span className="min-w-0 flex-1 break-all font-mono text-xs">{entry.password}</span>
+                        <span className="text-xs text-vt-muted">until {new Date(entry.replacedAt).toLocaleDateString()}</span>
+                        <IconButton onClick={() => void handleCopyOldPassword(entry.password)} title="Copy previous password">
+                          <CopyIcon size={14} />
+                        </IconButton>
+                      </div>
+                    ))}
+                </div>
+              )}
 
               <div className="flex flex-col gap-2">
                 <span className="text-xs text-vt-muted">Labels</span>

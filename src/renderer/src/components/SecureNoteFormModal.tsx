@@ -103,7 +103,7 @@ export function SecureNoteFormModal({ id, onClose }: SecureNoteFormModalProps): 
           <div className="flex flex-col gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-vt-muted">Title</label>
-              <input
+              <input aria-label="Title"
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -113,7 +113,7 @@ export function SecureNoteFormModal({ id, onClose }: SecureNoteFormModalProps): 
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-vt-muted">Content</label>
-              <textarea
+              <textarea aria-label="Content"
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
                 rows={10}

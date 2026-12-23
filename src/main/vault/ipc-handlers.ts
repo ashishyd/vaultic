@@ -1,13 +1,14 @@
 import { ipcMain, clipboard, dialog, BrowserWindow, app, shell } from 'electron'
 import { unlink, writeFile } from 'fs/promises'
 import { resolve as resolvePath, join } from 'path'
-import { randomUUID } from 'crypto'
-import { vaultStore, type TrashKind } from './vault-store'
+import { vaultStore, backupsDir, type TrashKind } from './vault-store'
 import { cacheKey, readCachedKey, clearCachedKey, hasCachedKey } from './keychain'
 import { scanForEnvFiles, scanForRecoveryCodes, parseRecoveryCodesFile, findLeaks } from './scanner'
-import { isBiometricsAvailable, promptBiometrics, biometricGate } from './biometric'
+import { isBiometricsAvailable, promptBiometrics } from './biometric'
+import { requireAuth, confirmMasterPassword } from './require-auth'
+import { copyWithAutoClear } from './clipboard'
 import { parseLoginsCsvFile, loginsToCsv } from './csv'
-import { analyzeLogins, generateStrongPassword } from './password-strength'
+import { analyzeLogins, generateStrongPassword, generatePassphrase } from './password-strength'
 import { suggestLabelsWithAi, detectAvailableCli } from './ai-cli'
 import { readSettings, writeSettings, type AppSettings } from './settings'
 import { getFrontmostChromeTabUrl, getFrontmostBrowserTabUrl } from './chrome'
@@ -20,57 +21,9 @@ import { getCloudSyncStatus, pushVaultToCloud, pullVaultFromCloud } from './clou
 import { getBridgeInfo } from './browser-bridge'
 import { installNativeMessagingHost, getNativeHostInstallInfo } from './native-host-install'
 
-const CLIPBOARD_CLEAR_MS = 30_000
-const MASTER_PASSWORD_PROMPT_TIMEOUT_MS = 5 * 60 * 1000
 
 /** Paths returned by the CSV picker that the renderer may later ask to delete. */
 const deletableImportPaths = new Set<string>()
-
-type PendingMasterPassword = {
-  resolve: (ok: boolean) => void
-  timer: ReturnType<typeof setTimeout>
-}
-
-const pendingMasterPassword = new Map<string, PendingMasterPassword>()
-
-function copyWithAutoClear(value: string): void {
-  clipboard.writeText(value)
-  setTimeout(() => {
-    if (clipboard.readText() === value) clipboard.writeText('')
-  }, CLIPBOARD_CLEAR_MS)
-}
-
-function finishMasterPasswordRequest(requestId: string, ok: boolean): void {
-  const pending = pendingMasterPassword.get(requestId)
-  if (!pending) return
-  clearTimeout(pending.timer)
-  pendingMasterPassword.delete(requestId)
-  pending.resolve(ok)
-}
-
-/**
- * Ask the focused renderer window for the master password, then verify it
- * against the currently unlocked vault key.
- */
-function promptMasterPassword(reason: string): Promise<boolean> {
-  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-  if (!win || win.isDestroyed()) return Promise.resolve(false)
-
-  const requestId = randomUUID()
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      finishMasterPasswordRequest(requestId, false)
-    }, MASTER_PASSWORD_PROMPT_TIMEOUT_MS)
-
-    pendingMasterPassword.set(requestId, { resolve, timer })
-    win.webContents.send('vault:needMasterPassword', { requestId, reason })
-  })
-}
-
-/** Touch ID when available; otherwise re-prompt for the master password. */
-function requireAuth(reason: string): Promise<boolean> {
-  return biometricGate(reason, () => promptMasterPassword(reason))
-}
 
 function allowDeleteOfPickedFile(filePath: string): void {
   deletableImportPaths.add(resolvePath(filePath))
@@ -127,27 +80,8 @@ export function registerVaultIpcHandlers(): void {
     return true
   })
 
-  /**
-   * Completes a master-password re-prompt started by requireAuth. Wrong passwords
-   * keep the prompt open (ok: false); cancel/success settles the pending gate.
-   */
-  ipcMain.handle(
-    'vault:confirmMasterPassword',
-    async (_e, requestId: string, password: string | null) => {
-      const pending = pendingMasterPassword.get(requestId)
-      if (!pending) return { ok: false as const, error: 'This confirmation request expired.' }
-
-      if (password === null) {
-        finishMasterPasswordRequest(requestId, false)
-        return { ok: true as const }
-      }
-
-      const valid = await vaultStore.verifyMasterPassword(password)
-      if (!valid) return { ok: false as const, error: 'Wrong master password.' }
-
-      finishMasterPasswordRequest(requestId, true)
-      return { ok: true as const }
-    }
+  ipcMain.handle('vault:confirmMasterPassword', (_e, requestId: string, password: string | null) =>
+    confirmMasterPassword(requestId, password)
   )
 
   /** Prompts Touch ID, then unlocks using the OS keychain-cached key. Used on app launch. */
@@ -188,8 +122,10 @@ export function registerVaultIpcHandlers(): void {
 
   ipcMain.handle(
     'vault:addApiKeys',
-    (_e, entries: Array<{ project: string; name: string; value: string; notes?: string; envFile?: string }>) =>
-      vaultStore.addApiKeys(entries)
+    async (_e, entries: Array<{ project: string; name: string; value: string; notes?: string; envFile?: string }>) => {
+      if (vaultStore.wouldReplaceApiKey(entries) && !(await requireAuth('replace these API keys'))) return []
+      return vaultStore.addApiKeys(entries)
+    }
   )
 
   ipcMain.handle(
@@ -240,6 +176,24 @@ export function registerVaultIpcHandlers(): void {
     return vaultStore.getApiKeyValue(id)
   })
 
+  ipcMain.handle('vault:revealPasswordHistory', async (_e, id: string) => {
+    const ok = await requireAuth('view previous passwords')
+    if (!ok) return null
+    return vaultStore.getPasswordHistory(id)
+  })
+
+  ipcMain.handle('vault:setRecoveryCodeUsed', (_e, id: string, index: number, used: boolean) =>
+    vaultStore.setRecoveryCodeUsed(id, index, used)
+  )
+
+  ipcMain.handle('vault:openLogin', async (_e, id: string) => {
+    const url = vaultStore.listLogins().find((l) => l.id === id)?.url
+    const target = url ? normalizeBookmarkUrl(url) : null
+    if (!target) return false
+    await shell.openExternal(target)
+    return true
+  })
+
   ipcMain.handle('vault:revealLoginPassword', async (_e, id: string) => {
     const ok = await requireAuth('view this password')
     if (!ok) return null
@@ -252,7 +206,7 @@ export function registerVaultIpcHandlers(): void {
     const value = vaultStore.getApiKeyValue(id)
     if (!value) return false
     await vaultStore.markApiKeysUsed([id])
-    copyWithAutoClear(value)
+    await copyWithAutoClear(value)
     return true
   })
 
@@ -261,7 +215,7 @@ export function registerVaultIpcHandlers(): void {
     if (!ok) return false
     const password = vaultStore.getLoginPassword(id)
     if (!password) return false
-    copyWithAutoClear(password)
+    await copyWithAutoClear(password)
     return true
   })
 
@@ -277,7 +231,8 @@ export function registerVaultIpcHandlers(): void {
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) return false
     const codes = vaultStore.getRecoveryCodes(id)
     if (!codes || index >= codes.length) return false
-    copyWithAutoClear(codes[index])
+    await copyWithAutoClear(codes[index])
+    await vaultStore.setRecoveryCodeUsed(id, index, true)
     return true
   })
 
@@ -292,7 +247,7 @@ export function registerVaultIpcHandlers(): void {
     if (!ok) return false
     const content = vaultStore.getSecureNoteContent(id)
     if (content === null) return false
-    copyWithAutoClear(content)
+    await copyWithAutoClear(content)
     return true
   })
 
@@ -327,7 +282,7 @@ export function registerVaultIpcHandlers(): void {
     if (!ok) return false
     const b = vaultStore.getBookmark(id)
     if (!b) return false
-    copyWithAutoClear(b.url)
+    await copyWithAutoClear(b.url)
     return true
   })
 
@@ -461,8 +416,8 @@ export function registerVaultIpcHandlers(): void {
     }
   )
 
-  ipcMain.handle('vault:copyToClipboard', (_e, value: string) => {
-    copyWithAutoClear(value)
+  ipcMain.handle('vault:copyToClipboard', async (_e, value: string) => {
+    await copyWithAutoClear(value)
     return true
   })
 
@@ -574,7 +529,10 @@ export function registerVaultIpcHandlers(): void {
   ipcMain.handle('vault:analyzePasswords', () => analyzeLogins(vaultStore.getLoginsForLocalAnalysis()))
 
   // Local-only: cryptographically random, no AI involved.
-  ipcMain.handle('vault:generateStrongPassword', (_e, length?: number) => generateStrongPassword(length))
+  ipcMain.handle('vault:generateStrongPassword', (_e, length?: number) => {
+    const { passwordStyle, passwordLength } = readSettings()
+    return passwordStyle === 'words' ? generatePassphrase() : generateStrongPassword(length ?? passwordLength)
+  })
 
   ipcMain.handle('vault:checkAiCliAvailable', () => detectAvailableCli())
 
@@ -725,7 +683,7 @@ export function registerVaultIpcHandlers(): void {
     try {
       const result = vaultStore.getTotpCode(id)
       if (!result) return false
-      copyWithAutoClear(result.code)
+      await copyWithAutoClear(result.code)
       return true
     } catch {
       return false
@@ -782,6 +740,7 @@ export function registerVaultIpcHandlers(): void {
     const win = BrowserWindow.getFocusedWindow()
     const options: Electron.OpenDialogOptions = {
       title: 'Choose a Vaultic backup',
+      defaultPath: backupsDir(),
       properties: ['openFile'],
       filters: [{ name: 'Vaultic vault', extensions: ['enc'] }]
     }

@@ -110,7 +110,7 @@ export function ImportBookmarksModal({ onClose }: ImportBookmarksModalProps): JS
           is saved until you confirm.
         </p>
 
-        <input
+        <input aria-label="Filter by title, URL or folder…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Filter by title, URL or folder…"

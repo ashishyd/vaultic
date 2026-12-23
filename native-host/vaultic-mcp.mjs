@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Vaultic secret broker for coding agents (MCP over stdio, no dependencies).
 // The agent names a project and a command; the user approves with Touch ID in Vaultic; the command runs
-// with the keys in its environment and its output comes back with every secret value redacted.
-// The model never receives a key value, only the names it can ask for.
+// with the keys in its environment and its output comes back with exact copies of values redacted.
+// Redaction is a guard against accidents, not against a hostile agent: a command you approve can
+// encode or send a key. Read the command in the prompt before approving.
 import { execFile } from 'node:child_process'
 import { fetchEnv, listSecretNames } from './env-client.mjs'
 
@@ -43,7 +44,7 @@ function redact(text, vars) {
 }
 
 async function runWithSecrets({ project, command, args = [], names, cwd }) {
-  const vars = await fetchEnv({ project, names, reason: `let an agent run "${command}"` })
+  const vars = await fetchEnv({ project, names, reason: `let an agent run: ${[command, ...args].map((a) => JSON.stringify(a)).join(' ')}` })
   return new Promise((resolve) => {
     execFile(
       command,

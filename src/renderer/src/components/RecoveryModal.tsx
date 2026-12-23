@@ -96,7 +96,7 @@ export function RecoveryModal({ onClose }: RecoveryModalProps): JSX.Element {
           <div className="flex flex-col gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-vt-muted">Recovery passphrase</label>
-              <input
+              <input aria-label="Recovery passphrase"
                 type="password"
                 value={passphrase}
                 onChange={(e) => setPassphrase(e.target.value)}
@@ -105,7 +105,7 @@ export function RecoveryModal({ onClose }: RecoveryModalProps): JSX.Element {
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-vt-muted">Confirm passphrase</label>
-              <input
+              <input aria-label="Confirm passphrase"
                 type="password"
                 value={confirmPassphrase}
                 onChange={(e) => setConfirmPassphrase(e.target.value)}

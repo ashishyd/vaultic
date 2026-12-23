@@ -85,6 +85,26 @@ export default function App(): JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Modals must not survive a lock: they would reopen after unlock and prompt again on their own.
+  useEffect(() => {
+    if (unlocked) return
+    setShowAdd(false)
+    setShowScan(false)
+    setShowLeakScan(false)
+    setShowImportLogins(false)
+    setShowPalette(false)
+    setShowLabelManager(false)
+    setEditTarget(null)
+    setShowAddRecoveryCodes(false)
+    setShowScanRecoveryCodes(false)
+    setEditRecoveryCodesId(null)
+    setShowAddSecureNote(false)
+    setEditSecureNoteId(null)
+    setShowAddBookmark(false)
+    setEditBookmarkId(null)
+    setShowImportBookmarks(false)
+  }, [unlocked])
+
   const handleLock = useCallback(async (): Promise<void> => {
     await window.vaultAPI.lock()
     setUnlocked(false)
