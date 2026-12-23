@@ -87,8 +87,11 @@ export function ImportLoginsModal({ onClose }: ImportLoginsModalProps): JSX.Elem
         await refresh()
       }
 
-      if (deleteAfterImport && filePath) {
+      // The file may be the only copy of a row that wasn't imported.
+      if (deleteAfterImport && filePath && unique.length === rows.length) {
         await window.vaultAPI.deleteFile(filePath)
+      } else if (deleteAfterImport) {
+        push('CSV file kept because not every row was imported — delete it yourself, it is plaintext', 'info')
       }
 
       if (unique.length === 0 && skippedSelectedDuplicates > 0) {
@@ -182,7 +185,7 @@ export function ImportLoginsModal({ onClose }: ImportLoginsModalProps): JSX.Elem
               checked={deleteAfterImport}
               onChange={(e) => setDeleteAfterImport(e.target.checked)}
             />
-            Delete this CSV file after import (recommended — it&apos;s plaintext)
+            Delete this CSV file if every row is imported (recommended — it&apos;s plaintext)
           </label>
         )}
 

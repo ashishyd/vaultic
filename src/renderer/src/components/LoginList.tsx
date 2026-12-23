@@ -408,7 +408,7 @@ export function LoginList({ onEdit, onManageLabels, onAdd, onImportLogins }: Log
             <div className="flex h-full items-center justify-center text-sm text-vt-muted">Select a login to see its details.</div>
           ) : (
             <div className="flex flex-col gap-6">
-              <div className="flex items-center gap-4">
+              <div className="flex flex-wrap items-center gap-4">
                 <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-vt-surface2 text-xl font-semibold">
                   {sel.service.charAt(0).toUpperCase()}
                 </span>
@@ -416,7 +416,7 @@ export function LoginList({ onEdit, onManageLabels, onAdd, onImportLogins }: Log
                   <h2 className="truncate text-xl font-semibold">{sel.service}</h2>
                   {hostnameOf(sel.url) && <span className="truncate text-sm text-vt-muted">{hostnameOf(sel.url)}</span>}
                 </div>
-                <div className="ml-auto flex shrink-0 items-center gap-2">
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                   <IconButton onClick={() => handleToggleFavorite(sel.id, sel.favorite)} title={sel.favorite ? 'Unfavorite' : 'Favorite'}>
                     <StarIcon size={14} filled={sel.favorite} />
                   </IconButton>

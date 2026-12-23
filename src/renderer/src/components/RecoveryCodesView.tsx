@@ -192,7 +192,7 @@ export function RecoveryCodesView({ onEdit, onAdd, onScan }: RecoveryCodesViewPr
                     </div>
                   </>
                 ) : (
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <span className="min-w-0 truncate font-mono text-xs text-vt-muted">
                       {'•••• '.repeat(Math.min(sel.codeCount, 6)).trim()}
                     </span>

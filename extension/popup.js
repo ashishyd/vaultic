@@ -75,6 +75,8 @@ async function load() {
       await chrome.runtime.sendMessage({
         type: 'scheduleFill',
         tabId: tab.id,
+        pageUrl: tab.url,
+        loginUrl: login.url,
         username: unlocked.username || '',
         password: unlocked.password || '',
         totp: unlocked.totp || ''

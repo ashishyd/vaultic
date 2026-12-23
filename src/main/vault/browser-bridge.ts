@@ -128,11 +128,10 @@ async function handleRequest(
       sendJson(res, 400, { error: 'url_or_host_required' })
       return
     }
+    // No usable URL means no match: guessing from the service name offered logins to lookalike sites.
     const matches = vaultStore.listLogins().filter((l) => {
       const loginHost = hostnameOf(l.url)
-      if (loginHost) return hostsMatch(host, loginHost)
-      // Fall back: service name contains host (rough)
-      return l.service.toLowerCase().includes(host.split('.')[0])
+      return loginHost !== null && hostsMatch(host, loginHost)
     })
     sendJson(res, 200, {
       host,
@@ -151,7 +150,13 @@ async function handleRequest(
   const unlockMatch = /^\/v1\/logins\/([^/]+)\/unlock$/.exec(url.pathname)
   if (unlockMatch && req.method === 'POST') {
     const id = decodeURIComponent(unlockMatch[1])
-    const ok = await requireBridgeAuth('fill login in Chrome')
+    const target = vaultStore.listLogins().find((l) => l.id === id)
+    if (!target) {
+      sendJson(res, 404, { error: 'not_found' })
+      return
+    }
+    const site = hostnameOf(target.url)
+    const ok = await requireBridgeAuth(`fill the ${target.service} login${site ? ` for ${site}` : ''} in Chrome`)
     if (!ok) {
       sendJson(res, 403, { error: 'auth_declined' })
       return

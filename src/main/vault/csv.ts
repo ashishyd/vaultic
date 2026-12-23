@@ -16,35 +16,38 @@ export interface CsvLoginRow {
   notes?: string
 }
 
-/** Minimal RFC4180-ish CSV line splitter (handles quoted fields with embedded commas/quotes). */
-function parseCsvLine(line: string): string[] {
-  const fields: string[] = []
+/** Minimal RFC4180-ish CSV parser: quoted fields may hold commas, quotes and newlines. */
+function parseCsv(content: string): string[][] {
+  const records: string[][] = []
+  let fields: string[] = []
   let cur = ''
   let inQuotes = false
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i]
+  for (let i = 0; i < content.length; i++) {
+    const c = content[i]
     if (inQuotes) {
-      if (c === '"') {
-        if (line[i + 1] === '"') {
-          cur += '"'
-          i++
-        } else {
-          inQuotes = false
-        }
-      } else {
-        cur += c
-      }
-    } else if (c === '"') {
+      if (c !== '"') cur += c
+      else if (content[i + 1] === '"') {
+        cur += '"'
+        i++
+      } else inQuotes = false
+    } else if (c === '"' && cur === '') {
       inQuotes = true
     } else if (c === ',') {
       fields.push(cur)
+      cur = ''
+    } else if (c === '\n' || (c === '\r' && content[i + 1] === '\n')) {
+      if (c === '\r') i++
+      records.push([...fields, cur])
+      fields = []
       cur = ''
     } else {
       cur += c
     }
   }
-  fields.push(cur)
-  return fields
+  // Failing loudly beats silently swallowing every row after a stray quote.
+  if (inQuotes) throw new Error('This file has an unterminated quoted field.')
+  records.push([...fields, cur])
+  return records.filter((r) => r.length > 1 || r[0] !== '')
 }
 
 function hostnameFromUrl(url: string): string | undefined {
@@ -57,15 +60,14 @@ function hostnameFromUrl(url: string): string | undefined {
 
 /**
  * Parses the CSV format produced by Chrome/Edge/Brave/Firefox "Export passwords"
- * (header: name,url,username,password[,note]). Doesn't handle quoted newlines
- * within a single field — uncommon in password exports, but a real limitation.
+ * (header: name,url,username,password[,note]).
  */
 export async function parseLoginsCsvFile(filePath: string): Promise<CsvLoginRow[]> {
   const content = await readFile(filePath, 'utf8')
-  const lines = content.split(/\r?\n/).filter((l) => l.length > 0)
-  if (lines.length === 0) return []
+  const records = parseCsv(content)
+  if (records.length === 0) return []
 
-  const header = parseCsvLine(lines[0]).map((h) => h.trim().toLowerCase())
+  const header = records[0].map((h) => h.trim().toLowerCase())
   const nameIdx = header.indexOf('name')
   const urlIdx = header.indexOf('url')
   const userIdx = header.indexOf('username')
@@ -77,10 +79,10 @@ export async function parseLoginsCsvFile(filePath: string): Promise<CsvLoginRow[
   }
 
   const rows: CsvLoginRow[] = []
-  for (let i = 1; i < lines.length; i++) {
-    const fields = parseCsvLine(lines[i])
+  for (let i = 1; i < records.length; i++) {
+    const fields = records[i]
     const username = fields[userIdx]?.trim() ?? ''
-    const password = fields[passIdx]?.trim() ?? ''
+    const password = fields[passIdx] ?? ''
     if (!username && !password) continue
 
     const url = urlIdx !== -1 ? fields[urlIdx]?.trim() || undefined : undefined

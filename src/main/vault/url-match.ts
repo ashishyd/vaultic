@@ -3,7 +3,10 @@
 export function hostnameOf(url: string | undefined | null): string | null {
   if (!url) return null
   try {
-    return new URL(url).hostname.replace(/^www\./, '').toLowerCase()
+    // Logins are often saved as a bare domain. Require a dot so a word like "com" can't match every .com site.
+    const bare = !url.includes('://')
+    if (bare && !/^(localhost|[^/\s]+\.[^/\s]+)(:\d+)?(\/|$)/.test(url)) return null
+    return new URL(bare ? `https://${url}` : url).hostname.replace(/^www\./, '').toLowerCase()
   } catch {
     return null
   }

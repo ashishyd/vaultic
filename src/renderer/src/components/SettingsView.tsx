@@ -4,6 +4,8 @@ import { RecoveryModal } from './RecoveryModal'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useVaultStore } from '../stores/vault-store'
 import { PageHeader } from './PageHeader'
+import { ModalBackdrop } from './ModalBackdrop'
+import { useEscapeKey } from '../lib/use-escape-key'
 import type { StorageInfo } from '../../../preload/api-types'
 
 const AUTO_LOCK_OPTIONS: Array<{ label: string; minutes: number }> = [
@@ -89,7 +91,8 @@ export function SettingsView(): JSX.Element {
   const [restorePassword, setRestorePassword] = useState('')
   const [restoreError, setRestoreError] = useState<string | null>(null)
 
-  const [cloudConfigured, setCloudConfigured] = useState(false)
+  const [cloudConfigured, setCloudConfigured] = useState<boolean | null>(null)
+  const [cloudCheckFailed, setCloudCheckFailed] = useState(false)
   const [cloudUpdatedAt, setCloudUpdatedAt] = useState<number | null>(null)
   const [cloudSyncing, setCloudSyncing] = useState(false)
   const [showCloudRestore, setShowCloudRestore] = useState(false)
@@ -104,9 +107,8 @@ export function SettingsView(): JSX.Element {
       window.vaultAPI.getStorageInfo(),
       window.vaultAPI.getAppInfo(),
       window.vaultAPI.getBridgeInfo(),
-      window.vaultAPI.cloudSyncStatus(),
       window.vaultAPI.getLaunchAtLogin()
-    ]).then(([settings, cached, info, appInfo, bridge, cloud, launch]) => {
+    ]).then(([settings, cached, info, appInfo, bridge, launch]) => {
       if (!cancelled) {
         setAutoLockMinutes(settings.autoLockMinutes)
         setHasCachedKey(cached)
@@ -114,16 +116,33 @@ export function SettingsView(): JSX.Element {
         setAppVersion(appInfo.version)
         setBridgeToken(bridge.token)
         setExtensionId(bridge.extensionId)
-        setCloudConfigured(cloud.configured)
-        setCloudUpdatedAt(cloud.updatedAt)
         setLaunchAtLogin(launch)
         setLoading(false)
       }
+    }).catch(() => {
+      if (cancelled) return
+      push('Could not load settings', 'error')
+      setLoading(false)
     })
+    // Separate: this one goes over the network and must not hold up the page.
+    window.vaultAPI
+      .cloudSyncStatus()
+      .then((cloud) => {
+        if (cancelled) return
+        setCloudConfigured(cloud.configured)
+        setCloudUpdatedAt(cloud.updatedAt)
+      })
+      .catch(() => {
+        if (!cancelled) setCloudCheckFailed(true)
+      })
     return () => {
       cancelled = true
     }
   }, [])
+
+  useEscapeKey(() => setShowChangePassword(false), showChangePassword)
+  useEscapeKey(() => setShowCloudRestore(false), showCloudRestore)
+  useEscapeKey(() => setShowRestore(false), showRestore)
 
   async function handleChange(minutes: number): Promise<void> {
     setAutoLockMinutes(minutes)
@@ -449,6 +468,13 @@ export function SettingsView(): JSX.Element {
                     Restore…
                   </button>
                 </SettingRow>
+              ) : cloudConfigured === null ? (
+                <SettingRow
+                  title="Cloud sync"
+                  description={cloudCheckFailed ? 'Could not check cloud sync.' : 'Checking…'}
+                >
+                  {null}
+                </SettingRow>
               ) : (
                 <SettingRow
                   title="Cloud sync"
@@ -513,8 +539,14 @@ export function SettingsView(): JSX.Element {
       )}
 
       {showChangePassword && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-sm rounded-2xl border border-vt-border bg-vt-surface p-6">
+        <ModalBackdrop
+          onClose={() => setShowChangePassword(false)}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-vt-border bg-vt-surface p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3 className="mb-3 text-sm font-semibold">Change master password</h3>
             <div className="flex flex-col gap-2">
               <input
@@ -570,12 +602,18 @@ export function SettingsView(): JSX.Element {
               </div>
             </div>
           </div>
-        </div>
+        </ModalBackdrop>
       )}
 
       {showCloudRestore && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-sm rounded-2xl border border-vt-border bg-vt-surface p-6">
+        <ModalBackdrop
+          onClose={() => setShowCloudRestore(false)}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-vt-border bg-vt-surface p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3 className="mb-1 text-sm font-semibold">Restore vault from cloud</h3>
             <p className="mb-3 text-xs text-vt-muted">
               This replaces your current vault with the last cloud sync. You&apos;ll be locked out and must unlock
@@ -605,12 +643,18 @@ export function SettingsView(): JSX.Element {
               </button>
             </div>
           </div>
-        </div>
+        </ModalBackdrop>
       )}
 
       {showRestore && restorePath && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-sm rounded-2xl border border-vt-border bg-vt-surface p-6">
+        <ModalBackdrop
+          onClose={() => setShowRestore(false)}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-vt-border bg-vt-surface p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3 className="mb-1 text-sm font-semibold">Restore vault backup</h3>
             <p className="mb-3 truncate text-[11px] text-vt-muted" title={restorePath}>
               {restorePath}
@@ -643,7 +687,7 @@ export function SettingsView(): JSX.Element {
               </button>
             </div>
           </div>
-        </div>
+        </ModalBackdrop>
       )}
     </div>
   )

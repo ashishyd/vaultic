@@ -83,7 +83,12 @@ async function saveBookmarkFromTab(tabId) {
 }
 
 /** Injected into the page — must stay self-contained (no outer scope). */
-function pageFillCredentials(username, password) {
+function pageFillCredentials(username, password, hosts, secureOnly) {
+  // Checked here, inside the frame, so a tab that navigated or a third-party iframe never receives the password.
+  const frameHost = location.hostname.replace(/^www\./, '').toLowerCase()
+  const allowed = hosts.some((h) => frameHost === h || frameHost.endsWith('.' + h))
+  if (!allowed || (secureOnly && location.protocol !== 'https:')) return { ok: false, error: 'wrong_origin' }
+
   function isCandidate(el) {
     if (!el || el.disabled) return false
     const style = window.getComputedStyle(el)
@@ -165,11 +170,20 @@ function pageFillCredentials(username, password) {
   return { ok: true }
 }
 
-async function tryFill(tabId, username, password, totp) {
+function hostOf(url) {
+  try {
+    return new URL(url.includes('://') ? url : `https://${url}`).hostname.replace(/^www\./, '').toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+async function tryFill(tabId, username, password, totp, pageUrl, loginUrl) {
+  const hosts = [pageUrl, loginUrl].map((u) => hostOf(u || '')).filter(Boolean)
   const results = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
     func: pageFillCredentials,
-    args: [username, password]
+    args: [username, password, hosts, pageUrl.startsWith('https:')]
   })
   const hit = results?.find((r) => r.result?.ok)
   if (!hit) {
@@ -211,12 +225,12 @@ async function tryFill(tabId, username, password, totp) {
   return hit.result
 }
 
-async function fillTabWithRetry({ tabId, username, password, totp }) {
+async function fillTabWithRetry({ tabId, username, password, totp, pageUrl, loginUrl }) {
   // Wait for popup to close so blur-sensitive login pages restore inputs.
   await sleep(120)
   for (let i = 0; i < 10; i++) {
     try {
-      const result = await tryFill(tabId, username, password, totp || '')
+      const result = await tryFill(tabId, username, password, totp || '', pageUrl, loginUrl)
       if (result?.ok) return result
     } catch {
       /* tab may be briefly unavailable */

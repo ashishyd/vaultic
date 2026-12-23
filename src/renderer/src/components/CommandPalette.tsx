@@ -252,7 +252,7 @@ export function CommandPalette({ onClose, onNavigate, onSettings, onLock }: Comm
   return (
     <ModalBackdrop
       onClose={onClose}
-      className="fixed inset-0 z-[200] flex items-start justify-center bg-black/50 pt-24"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-24"
     >
       <div
         className="w-full max-w-xl rounded-2xl border border-vt-border bg-vt-surface shadow-2xl"

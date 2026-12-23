@@ -462,22 +462,23 @@ class VaultStore {
   }
 
   private async persist(): Promise<void> {
-    // Chain onto the previous write so writes complete strictly in call order —
-    // each persist() snapshots `this.data` synchronously before its first await,
-    // so chaining guarantees the last write on disk is the most recent state.
-    const next = this.persistChain.then(() => this.persistNow())
+    // Snapshot data, key and salt now, so a lock() before the queued write runs can't drop the change.
+    // Writes are chained, so the last write on disk is the most recent state.
+    if (!this.data || !this.key || !this.salt) throw new Error('Vault is locked')
+    const plaintext = JSON.stringify(this.data)
+    const key = this.key
+    const salt = this.salt
+    const next = this.persistChain.then(() => this.writeVault(plaintext, key, salt))
     // Swallow here so one failed write doesn't permanently break the chain for
     // later callers; each caller still sees its own rejection via `next`.
     this.persistChain = next.catch(() => {})
     return next
   }
 
-  private async persistNow(): Promise<void> {
-    if (!this.data || !this.key || !this.salt) throw new Error('Vault is locked')
+  private async writeVault(plaintext: string, key: Buffer, salt: Buffer): Promise<void> {
     const dir = app.getPath('userData')
     if (!existsSync(dir)) await mkdir(dir, { recursive: true })
-    const plaintext = JSON.stringify(this.data)
-    const encrypted = await encryptVaultWithKey(plaintext, this.key, this.salt)
+    const encrypted = await encryptVaultWithKey(plaintext, key, salt)
     await writeFileAtomic(vaultPath(), JSON.stringify(encrypted))
   }
 
@@ -1311,15 +1312,33 @@ class VaultStore {
     // Throws if password is wrong or file is corrupt.
     await decryptVault(encrypted, masterPassword)
 
+    // Queued behind pending writes so an older one can't land on top of the restored file.
+    const next = this.persistChain.then(() => this.replaceVaultFiles(encrypted, recoveryJson))
+    this.persistChain = next.catch(() => {})
+    this.lock()
+    await next
+  }
+
+  /** Keeps the replaced pair as pre-restore(.recovery).enc, which Restore accepts. Only the last one is kept. */
+  private async replaceVaultFiles(encrypted: EncryptedVault, recoveryJson: string | null): Promise<void> {
     const dir = app.getPath('userData')
     if (!existsSync(dir)) await mkdir(dir, { recursive: true })
-    await writeFileAtomic(vaultPath(), JSON.stringify(encrypted))
+    const safetyVault = join(dir, 'pre-restore.enc')
+    const safetyRecovery = join(dir, 'pre-restore.recovery.enc')
 
-    if (recoveryJson) {
-      await writeFileAtomic(recoveryPath(), recoveryJson)
+    let sameKey = false
+    if (existsSync(vaultPath())) {
+      const current: EncryptedVault = JSON.parse(await readFile(vaultPath(), 'utf8'))
+      sameKey = current.salt === encrypted.salt
+      await copyFile(vaultPath(), safetyVault)
+      if (existsSync(recoveryPath())) await copyFile(recoveryPath(), safetyRecovery)
+      else if (existsSync(safetyRecovery)) await unlink(safetyRecovery)
     }
 
-    this.lock()
+    await writeFileAtomic(vaultPath(), JSON.stringify(encrypted))
+    if (recoveryJson) await writeFileAtomic(recoveryPath(), recoveryJson)
+    // The old keyslot wraps the old key: keeping it would show recovery as enabled when it can't unlock.
+    else if (!sameKey) await this.clearRecovery()
   }
 
   /**
