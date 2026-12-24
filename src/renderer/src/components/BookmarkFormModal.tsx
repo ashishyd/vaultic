@@ -98,6 +98,9 @@ export function BookmarkFormModal({ id, onClose }: BookmarkFormModalProps): JSX.
       const result = await window.vaultAPI.fetchBookmarkPreview(id)
       if (!result) {
         push('Touch ID failed or was cancelled', 'error')
+      } else if (existing?.previewImage && result.previewImage === existing.previewImage) {
+        await refresh()
+        push('No new thumbnail found, kept the current one', 'info')
       } else if (result.previewTitle || result.previewDescription || result.previewImage) {
         await refresh()
         push('Preview updated', 'success')

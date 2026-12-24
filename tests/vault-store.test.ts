@@ -62,4 +62,15 @@ test('vault persistence, history, restore and password change', async () => {
   await vault.setRecoveryCodeUsed(codes.id, 1, true)
   await vault.updateRecoveryCode(codes.id, { service: 's', codes: ['c3d4', 'e5f6'] })
   assert.deepEqual(vault.listRecoveryCodes()[0].usedIndexes, [0])
+
+  // A failed preview fetch keeps the saved thumbnail but still records the link status.
+  const bookmark = await vault.addBookmark({ title: 'b', url: 'https://a.test/v' })
+  await vault.saveBookmarkPreview(bookmark.id, { title: 'Real', image: 'data:image/png;base64,AA' }, 'ok')
+  const kept = await vault.saveBookmarkPreview(bookmark.id, { title: 'Just a moment' }, 'blocked')
+  assert.equal(kept?.previewImage, 'data:image/png;base64,AA')
+  assert.equal(kept?.previewTitle, 'Real')
+  assert.equal(kept?.linkStatus, 'blocked')
+  const logo = { image: 'data:image/png;base64,BB' }
+  assert.equal((await vault.saveBookmarkPreview(bookmark.id, logo, 'ok', true))?.previewImage, 'data:image/png;base64,AA')
+  assert.equal((await vault.saveBookmarkPreview(bookmark.id, logo, 'ok'))?.previewImage, logo.image)
 })

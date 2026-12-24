@@ -33,7 +33,7 @@ async function runOne(item: QueueItem): Promise<void> {
     const { preview, status } = await fetchLinkPreview(item.url, item.title)
     // Always record the attempt (even an empty one) so a page with no metadata
     // (no og:image/description/title) isn't re-fetched forever on every session.
-    await vaultStore.saveBookmarkPreview(item.id, preview ?? {}, status)
+    await vaultStore.saveBookmarkPreview(item.id, preview ?? {}, status, true)
     scheduleBroadcast()
   } catch {
     // best-effort background enrichment — never surfaces an error to the user

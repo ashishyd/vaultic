@@ -892,14 +892,19 @@ class VaultStore {
   async saveBookmarkPreview(
     id: string,
     preview: { title?: string; description?: string; image?: string },
-    linkStatus?: LinkCheckStatus
+    linkStatus?: LinkCheckStatus,
+    keepImage = false
   ): Promise<BookmarkSummary | null> {
     const data = this.ensureUnlocked()
     const b = data.bookmarks.find((x) => x.id === id && !x.deletedAt)
     if (!b) return null
-    b.previewTitle = preview.title
-    b.previewDescription = preview.description
-    b.previewImage = preview.image
+    // A fetch that finds no image (site down, bot check) must not erase a preview that has one.
+    // Background checks (keepImage) never replace one either: sites often swap in a generic image.
+    if (!b.previewImage || (preview.image && !keepImage)) {
+      b.previewTitle = preview.title
+      b.previewDescription = preview.description
+      b.previewImage = preview.image
+    }
     b.previewFetchedAt = Date.now()
     if (linkStatus) {
       b.linkStatus = linkStatus

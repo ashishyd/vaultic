@@ -6,3 +6,30 @@ import { join } from 'path'
 export const userData = mkdtempSync(join(tmpdir(), 'vaultic-userdata-'))
 
 export const app = { getPath: (): string => userData, getAppPath: (): string => userData }
+
+/** No network in tests: a test that needs a response assigns its own `request`. */
+export const net: { request: (options: { url: string }) => unknown } = {
+  request: () => {
+    throw new Error('No network in tests')
+  }
+}
+export const session = {
+  fromPartition: (): unknown => ({
+    setPermissionRequestHandler: (): void => {},
+    on: (): void => {},
+    webRequest: { onBeforeRequest: (): void => {} },
+    clearStorageData: async (): Promise<void> => {}
+  })
+}
+
+/** What a rendered page "contains" after its scripts run; a test assigns `html`. */
+export const rendered = { html: '' }
+export class WebContentsView {
+  webContents = {
+    setAudioMuted: (): void => {},
+    setWindowOpenHandler: (): void => {},
+    loadURL: async (): Promise<void> => {},
+    executeJavaScript: async (): Promise<unknown> => ({ ready: true, html: rendered.html }),
+    close: (): void => {}
+  }
+}

@@ -1,4 +1,5 @@
 import { ephemeralFetch } from './ephemeral-fetch'
+import { renderPageHtml } from './rendered-page'
 
 const MAX_BYTES = 300_000
 // og:image assets are routinely 500KB-1MB (e.g. GitHub's homepage og:image is ~605KB) —
@@ -79,8 +80,8 @@ function decodeHtmlEntities(s: string): string {
 
 function extractMeta(html: string, name: string): string | undefined {
   const patterns = [
-    new RegExp(`<meta[^>]+(?:name|property)=["']${name}["'][^>]+content=["']([^"']*)["']`, 'i'),
-    new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:name|property)=["']${name}["']`, 'i')
+    new RegExp(`<meta[^>]+(?:name|property|itemprop)=["']${name}["'][^>]+content=["']([^"']*)["']`, 'i'),
+    new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:name|property|itemprop)=["']${name}["']`, 'i')
   ]
   for (const re of patterns) {
     const m = re.exec(html)
@@ -182,17 +183,91 @@ export async function fetchImageAsDataUrl(imageUrl: string, refererUrl?: string)
   return undefined
 }
 
+/**
+ * The page's own VideoObject thumbnail (schema.org JSON-LD). Only trusted when the page
+ * describes exactly one video — on a listing page the first one is just some other video.
+ */
+function extractVideoObjectThumbnail(html: string): string | undefined {
+  const found: unknown[] = []
+  const visit = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return
+    const record = node as Record<string, unknown>
+    if ([record['@type']].flat().includes('VideoObject')) found.push([record.thumbnailUrl].flat()[0])
+    Object.values(record).forEach(visit)
+  }
+  for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      visit(JSON.parse(m[1]))
+    } catch {
+      // malformed JSON-LD is common — the other image sources still apply
+    }
+  }
+  return found.length === 1 && typeof found[0] === 'string' ? found[0] : undefined
+}
+
+// Video sites whose page HTML is no use here: YouTube's og:image sits ~800KB in, far past
+// MAX_BYTES, and Dailymotion's has none. Each endpoint belongs to the site itself, so the
+// bookmark URL is never sent to a third party.
+const OEMBED_ENDPOINTS: Array<[RegExp, string]> = [
+  [/(^|\.)(youtube\.com|youtu\.be)$/, 'https://www.youtube.com/oembed?format=json'],
+  [/(^|\.)vimeo\.com$/, 'https://vimeo.com/api/oembed.json?width=1280'],
+  [/(^|\.)(dailymotion\.com|dai\.ly)$/, 'https://www.dailymotion.com/services/oembed?format=json'],
+  [/(^|\.)tiktok\.com$/, 'https://www.tiktok.com/oembed?format=json']
+]
+
+/** Title and real thumbnail for a link on a known video site; null sends the caller on to the page itself. */
+async function fetchVideoPreview(url: string): Promise<LinkPreview | null> {
+  try {
+    const host = new URL(url).hostname
+    const endpoint = OEMBED_ENDPOINTS.find(([pattern]) => pattern.test(host))?.[1]
+    if (!endpoint) return null
+    const res = await ephemeralFetch(`${endpoint}&url=${encodeURIComponent(url)}`, {
+      timeoutMs: TIMEOUT_MS,
+      maxBytes: MAX_BYTES,
+      headers: { 'User-Agent': BROWSER_USER_AGENT, Accept: 'application/json' }
+    })
+    if (!res.ok) return null
+    const data = JSON.parse(res.body.toString('utf8')) as Record<string, unknown>
+    const thumbnail = data.thumbnail_url
+    if (typeof thumbnail !== 'string' || !/^https?:\/\//i.test(thumbnail)) return null
+
+    // YouTube reports the 480x360 letterboxed size; the 16:9 one 404s for older videos.
+    const large = thumbnail.replace('/hqdefault.jpg', '/maxresdefault.jpg')
+    const image =
+      (large !== thumbnail ? await fetchImageAsDataUrl(large, url) : undefined) ??
+      (await fetchImageAsDataUrl(thumbnail, url))
+    if (!image) return null
+    return {
+      title: typeof data.title === 'string' ? data.title.trim().slice(0, 200) || undefined : undefined,
+      description:
+        typeof data.description === 'string' ? data.description.trim().slice(0, 300) || undefined : undefined,
+      image
+    }
+  } catch {
+    return null
+  }
+}
+
 /** Shared by the main fetch and the search-fallback candidate fetch. */
 async function parsePreviewFromHtml(html: string, pageUrl: string): Promise<LinkPreview | null> {
   const title = /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1]
   const description = extractMeta(html, 'og:description') ?? extractMeta(html, 'description')
-  const rawImage = extractMeta(html, 'og:image') ?? extractMeta(html, 'twitter:image')
-  const imageUrl = rawImage
-    ? resolveImageUrl(decodeHtmlEntities(rawImage), pageUrl)
-    : (extractFallbackImage(html, pageUrl) ?? null)
-  if (!title && !description && !imageUrl) return null
+  // Best first: a page's og:image can be just the site logo, a single VideoObject's thumbnail never is.
+  const declared = [
+    extractVideoObjectThumbnail(html),
+    extractMeta(html, 'og:image'),
+    extractMeta(html, 'twitter:image'),
+    extractMeta(html, 'thumbnailUrl'),
+    /<video\b[^>]*\bposter=["']([^"']+)["']/i.exec(html)?.[1]
+  ].flatMap((raw) => (raw && resolveImageUrl(decodeHtmlEntities(raw), pageUrl)) || [])
+  const imageUrls = declared.length > 0 ? [...new Set(declared)] : [extractFallbackImage(html, pageUrl) ?? []].flat()
+  if (!title && !description && imageUrls.length === 0) return null
 
-  const image = imageUrl ? await fetchImageAsDataUrl(imageUrl, pageUrl) : undefined
+  let image: string | undefined
+  for (const imageUrl of imageUrls) {
+    image = await fetchImageAsDataUrl(imageUrl, pageUrl)
+    if (image) break
+  }
   return {
     title: title ? decodeHtmlEntities(title).slice(0, 200) || undefined : undefined,
     description: description ? decodeHtmlEntities(description).slice(0, 300) || undefined : undefined,
@@ -303,6 +378,9 @@ async function searchSameSiteForPreview(originalUrl: string, query: string): Pro
 export async function fetchLinkPreview(url: string, knownTitle?: string): Promise<LinkCheckResult> {
   if (!/^https?:\/\//i.test(url)) return { preview: null, status: 'blocked' }
 
+  const video = await fetchVideoPreview(url)
+  if (video) return { preview: video, status: 'ok' }
+
   let status: LinkCheckStatus = 'blocked'
   try {
     const res = await ephemeralFetch(url, {
@@ -314,7 +392,14 @@ export async function fetchLinkPreview(url: string, knownTitle?: string): Promis
       status = 'ok'
       const contentType = res.headers.get('content-type') ?? ''
       if (contentType.includes('text/html')) {
-        const preview = await parsePreviewFromHtml(res.body.toString('utf8'), url)
+        const html = res.body.toString('utf8')
+        let preview = await parsePreviewFromHtml(html, url)
+        // Some sites only add their thumbnail tag with JavaScript, so render the page once.
+        if (!preview?.image && /<script\b/i.test(html)) {
+          const rendered = await renderPageHtml(url)
+          const late = rendered ? await parsePreviewFromHtml(rendered, url) : null
+          if (late?.image) preview = late
+        }
         if (preview) return { preview, status }
       }
     } else {
