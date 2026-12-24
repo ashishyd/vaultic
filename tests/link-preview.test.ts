@@ -67,6 +67,31 @@ test('other pages prefer the video thumbnail over the site image', async () => {
   assert.equal(await imageFor(url), 'https://a.test/p.jpg')
 })
 
+test('the player poster is used instead of a logo or a tiny Open Graph frame', async () => {
+  const url = 'https://tube.test/video'
+  const og = '<meta property="og:image" content="/xv_1_t.jpg">'
+  const player = "html5player.setThumbUrl169('https://tube.test/poster.jpg'); html5player.setThumbUrl('/frame.jpg');"
+  serve({
+    [url]: og + `<script>${player}</script>`,
+    'https://tube.test/poster.jpg': '',
+    'https://tube.test/frame.jpg': '',
+    'https://tube.test/xv_1_t.jpg': ''
+  })
+  assert.equal(await imageFor(url), 'https://tube.test/poster.jpg')
+})
+
+test('a header logo is skipped for the actual cover image', async () => {
+  const url = 'https://blog.test/movie'
+  const logo = '<img class="header-image is-logo-image" src="/logofinal6.png" width="600" height="120">'
+  const cover = '<img src="/wp-content/uploads/2026/12/cover.jpg" width="800" height="538">'
+  serve({
+    [url]: `<title>Clip</title>${logo}${cover}`,
+    'https://blog.test/logofinal6.png': '',
+    'https://blog.test/wp-content/uploads/2026/12/cover.jpg': ''
+  })
+  assert.equal(await imageFor(url), 'https://blog.test/wp-content/uploads/2026/12/cover.jpg')
+})
+
 test('a thumbnail added by the page scripts is found by rendering it', async () => {
   const url = 'https://js.test/v'
   serve({ [url]: '<title>t</title><script src="/app.js"></script>', 'https://js.test/late.jpg': '' })

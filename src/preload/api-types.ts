@@ -219,8 +219,11 @@ export interface VaultAPI {
   openBookmarkIncognito: (id: string) => Promise<{ ok: boolean; reason?: 'auth' | 'no-browser' }>
   fetchBookmarkPreview: (id: string) => Promise<BookmarkSummary | null>
   fetchMissingBookmarkPreviews: () => Promise<{ success: boolean; queued?: number; error?: string }>
-  /** Re-tries every bookmark still missing a thumbnail, including past empty attempts. */
-  refetchAllBookmarkPreviews: () => Promise<{ success: boolean; queued?: number; error?: string }>
+  /**
+   * Re-fetches previews for existing bookmarks (replaces the stored thumbnail when a
+   * new image is found). Pass ids to refresh only those; omit to refresh all.
+   */
+  refetchAllBookmarkPreviews: (ids?: string[]) => Promise<{ success: boolean; queued?: number; error?: string }>
   /** Re-verifies every bookmark's liveness (not just ones missing a thumbnail), flagging dead links. */
   checkDeadLinks: () => Promise<{ success: boolean; queued?: number; error?: string }>
   listSensitiveFolders: () => Promise<string[]>

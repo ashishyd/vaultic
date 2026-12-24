@@ -10,6 +10,8 @@ interface QueueItem {
   url: string
   /** The bookmark's current title — used only as a last-resort same-site search query. */
   title?: string
+  /** When true, a newly found thumbnail replaces one already stored. */
+  replaceImage?: boolean
 }
 
 let active = 0
@@ -33,7 +35,7 @@ async function runOne(item: QueueItem): Promise<void> {
     const { preview, status } = await fetchLinkPreview(item.url, item.title)
     // Always record the attempt (even an empty one) so a page with no metadata
     // (no og:image/description/title) isn't re-fetched forever on every session.
-    await vaultStore.saveBookmarkPreview(item.id, preview ?? {}, status, true)
+    await vaultStore.saveBookmarkPreview(item.id, preview ?? {}, status, !item.replaceImage)
     scheduleBroadcast()
   } catch {
     // best-effort background enrichment — never surfaces an error to the user
@@ -50,12 +52,15 @@ function pump(): void {
   }
 }
 
-export function queuePreviewFetch(id: string, url: string, title?: string): void {
+export function queuePreviewFetch(id: string, url: string, title?: string, replaceImage = false): void {
   if (!/^https?:\/\//i.test(url)) return
-  queue.push({ id, url, title })
+  queue.push({ id, url, title, replaceImage })
   pump()
 }
 
-export function queuePreviewFetches(items: Array<{ id: string; url: string; title?: string }>): void {
-  for (const item of items) queuePreviewFetch(item.id, item.url, item.title)
+export function queuePreviewFetches(
+  items: Array<{ id: string; url: string; title?: string }>,
+  replaceImage = false
+): void {
+  for (const item of items) queuePreviewFetch(item.id, item.url, item.title, replaceImage)
 }

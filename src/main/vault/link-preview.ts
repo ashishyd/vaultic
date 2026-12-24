@@ -100,7 +100,52 @@ function resolveImageUrl(raw: string, pageUrl: string): string | null {
 }
 
 const IMG_SRC_ATTR = /(?:data-src|data-original|data-lazy-src|data-lazy|src)=["']([^"']+)["']/i
-const JUNK_IMAGE_PATTERN = /sprite|spacer|pixel|blank|loading|placeholder|1x1|avatar|logo[-._]?(?:small|icon)?\./i
+// "logo" is intentionally broad: tube/blog headers name the mark logofinal, logo.png, is-logo-image.
+const JUNK_IMAGE_PATTERN =
+  /sprite|spacer|pixel|blank|loading|placeholder|1x1|avatar|favicon|apple-touch|icon[-_.]|[/_.-]icon|logo/i
+const JUNK_IMG_CLASS = /\b(?:logo|is-logo|header-image|site-brand|custom-logo|wp-image-logo)\b/i
+
+function isJunkImageUrl(src: string): boolean {
+  return src.startsWith('data:') || JUNK_IMAGE_PATTERN.test(src)
+}
+
+/** Site chrome (header mark, favicon, banner) — never a video still. */
+function isJunkImgTag(tag: string, src: string): boolean {
+  if (isJunkImageUrl(src)) return true
+  if (JUNK_IMG_CLASS.test(tag)) return true
+  const width = Number(/width=["'](\d+)/i.exec(tag)?.[1] ?? 0)
+  const height = Number(/height=["'](\d+)/i.exec(tag)?.[1] ?? 0)
+  if (width > 0 && height > 0 && width <= 128 && height <= 128) return true
+  // Wide, short strips are almost always a header banner, not a poster.
+  if (width > 0 && height > 0 && height <= 160 && width / height >= 4) return true
+  return false
+}
+
+/**
+ * The video player's own still, from the page's player setup (not Open Graph).
+ * Tube sites often put a logo or a tiny first-frame in og:image while the real
+ * poster lives on html5player.setThumbUrl / setThumbUrl169.
+ */
+function extractPlayerThumbnails(html: string): string[] {
+  const found: string[] = []
+  const patterns = [
+    /setThumbUrl169\s*\(\s*["']([^"']+)["']/gi,
+    /setThumbUrl\s*\(\s*["']([^"']+)["']/gi,
+    /(?:video_poster|poster_url|preview_url)\s*[:=]\s*["']([^"']+)["']/gi
+  ]
+  for (const re of patterns) {
+    for (const match of html.matchAll(re)) {
+      const raw = decodeHtmlEntities(match[1].replace(/\\u002f/gi, '/').replace(/\\\//g, '/'))
+      if (raw && !isJunkImageUrl(raw)) found.push(raw)
+    }
+  }
+  return found
+}
+
+function resolveIfImage(raw: string | undefined, pageUrl: string): string | undefined {
+  if (!raw || isJunkImageUrl(raw)) return undefined
+  return resolveImageUrl(decodeHtmlEntities(raw), pageUrl) ?? undefined
+}
 
 /**
  * When a page has no og:image/twitter:image, dig further into the already-fetched
@@ -110,19 +155,24 @@ const JUNK_IMAGE_PATTERN = /sprite|spacer|pixel|blank|loading|placeholder|1x1|av
  */
 function extractFallbackImage(html: string, pageUrl: string): string | undefined {
   const ldImage = /"image"\s*:\s*"([^"]+)"/i.exec(html)?.[1]
-  if (ldImage) {
-    const resolved = resolveImageUrl(decodeHtmlEntities(ldImage), pageUrl)
-    if (resolved) return resolved
-  }
+  const fromLd = resolveIfImage(ldImage, pageUrl)
+  if (fromLd) return fromLd
 
   const imgTagPattern = /<img\b[^>]*>/gi
+  const chrome: string[] = []
   let tagMatch: RegExpExecArray | null
   while ((tagMatch = imgTagPattern.exec(html))) {
     const src = IMG_SRC_ATTR.exec(tagMatch[0])?.[1]
-    if (!src || src.startsWith('data:') || JUNK_IMAGE_PATTERN.test(src)) continue
+    if (!src || src.startsWith('data:')) continue
     const resolved = resolveImageUrl(decodeHtmlEntities(src), pageUrl)
-    if (resolved) return resolved
+    if (!resolved) continue
+    if (isJunkImgTag(tagMatch[0], src)) {
+      chrome.push(resolved)
+      continue
+    }
+    return resolved
   }
+  if (chrome[0]) return chrome[0]
 
   const iconHref = /<link[^>]+rel=["'](?:apple-touch-icon|icon)["'][^>]+href=["']([^"']+)["']/i.exec(html)?.[1]
   if (iconHref) {
@@ -248,19 +298,29 @@ async function fetchVideoPreview(url: string): Promise<LinkPreview | null> {
   }
 }
 
+function resolveAnyImage(raw: string | undefined, pageUrl: string): string | undefined {
+  if (!raw || raw.startsWith('data:')) return undefined
+  return resolveImageUrl(decodeHtmlEntities(raw), pageUrl) ?? undefined
+}
+
 /** Shared by the main fetch and the search-fallback candidate fetch. */
 async function parsePreviewFromHtml(html: string, pageUrl: string): Promise<LinkPreview | null> {
   const title = /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1]
   const description = extractMeta(html, 'og:description') ?? extractMeta(html, 'description')
-  // Best first: a page's og:image can be just the site logo, a single VideoObject's thumbnail never is.
-  const declared = [
+  const poster = /<video\b[^>]*\bposter=["']([^"']+)["']/i.exec(html)?.[1]
+  const openGraph = [extractMeta(html, 'og:image'), extractMeta(html, 'twitter:image'), extractMeta(html, 'thumbnailUrl')]
+  // Player stills and a single VideoObject beat og:image: many tube sites put the
+  // site mark (or a tiny first frame) in Open Graph and the real poster on the player.
+  const preferred = [
+    ...extractPlayerThumbnails(html),
     extractVideoObjectThumbnail(html),
-    extractMeta(html, 'og:image'),
-    extractMeta(html, 'twitter:image'),
-    extractMeta(html, 'thumbnailUrl'),
-    /<video\b[^>]*\bposter=["']([^"']+)["']/i.exec(html)?.[1]
-  ].flatMap((raw) => (raw && resolveImageUrl(decodeHtmlEntities(raw), pageUrl)) || [])
-  const imageUrls = declared.length > 0 ? [...new Set(declared)] : [extractFallbackImage(html, pageUrl) ?? []].flat()
+    poster,
+    ...openGraph
+  ].flatMap((raw) => resolveIfImage(raw, pageUrl) || [])
+  // Logo-ish og:image and the first content <img> stay as fallbacks when nothing
+  // preferred fetches — a page whose only image is the site mark still gets one.
+  const lastResort = openGraph.flatMap((raw) => resolveAnyImage(raw, pageUrl) || [])
+  const imageUrls = [...new Set([...preferred, extractFallbackImage(html, pageUrl) ?? []].flat().concat(lastResort))]
   if (!title && !description && imageUrls.length === 0) return null
 
   let image: string | undefined

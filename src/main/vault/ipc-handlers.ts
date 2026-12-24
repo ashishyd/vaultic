@@ -339,12 +339,17 @@ export function registerVaultIpcHandlers(): void {
     return { success: true as const, queued: missing.length }
   })
 
-  ipcMain.handle('vault:refetchAllBookmarkPreviews', async () => {
+  ipcMain.handle('vault:refetchAllBookmarkPreviews', async (_e, ids?: unknown) => {
     const ok = await requireAuth('fetch previews for your bookmarks')
     if (!ok) return { success: false as const, error: 'Authentication cancelled' }
-    const missing = vaultStore.listBookmarksWithoutImage()
-    queuePreviewFetches(missing)
-    return { success: true as const, queued: missing.length }
+    const all = vaultStore.listAllBookmarksForLinkCheck()
+    const items = Array.isArray(ids)
+      ? all.filter((b) => ids.includes(b.id))
+      : all
+    // Replace stored thumbnails when a new image is found — this is an explicit refresh,
+    // not the missing-preview backfill or a dead-link check.
+    queuePreviewFetches(items, true)
+    return { success: true as const, queued: items.length }
   })
 
   ipcMain.handle('vault:checkDeadLinks', async () => {

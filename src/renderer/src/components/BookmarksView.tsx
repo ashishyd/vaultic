@@ -43,6 +43,8 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
   const [lightboxImage, setLightboxImage] = useState<string | null>(null)
   const [refetching, setRefetching] = useState(false)
   const [checkingDead, setCheckingDead] = useState(false)
+  const [selectMode, setSelectMode] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set())
   const [showDeadOnly, setShowDeadOnly] = useState(false)
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null)
@@ -118,17 +120,39 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
     push(ok ? 'Link copied' : 'Touch ID failed or was cancelled', ok ? 'success' : 'error')
   }
 
-  async function handleRefetchAll(): Promise<void> {
+  function toggleSelected(id: string): void {
+    setSelected((cur) => {
+      const next = new Set(cur)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function toggleSelectMode(): void {
+    setSelectMode((on) => !on)
+    setSelected(new Set())
+  }
+
+  function selectShown(): void {
+    setSelected(new Set(filtered.map((b) => b.id)))
+  }
+
+  async function handleRefetch(ids?: string[]): Promise<void> {
     setRefetching(true)
     try {
-      const result = await window.vaultAPI.refetchAllBookmarkPreviews()
+      const result = await window.vaultAPI.refetchAllBookmarkPreviews(ids)
       if (result.success) {
         push(
           result.queued
-            ? `Refetching previews for ${result.queued} bookmark${result.queued === 1 ? '' : 's'}…`
-            : 'Every bookmark already has a preview',
+            ? `Refreshing previews for ${result.queued} bookmark${result.queued === 1 ? '' : 's'}…`
+            : 'No bookmarks to refresh',
           'info'
         )
+        if (ids) {
+          setSelectMode(false)
+          setSelected(new Set())
+        }
       } else {
         push(result.error ?? 'Touch ID failed or was cancelled', 'error')
       }
@@ -237,7 +261,31 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
                 </button>
               ))}
             </div>
-            <IconButton onClick={() => void handleRefetchAll()} title="Refetch all missing previews">
+            <button
+              onClick={toggleSelectMode}
+              className="rounded-lg border border-vt-border px-3 py-2 text-xs text-vt-muted hover:bg-vt-surface2"
+            >
+              {selectMode ? 'Cancel' : 'Select'}
+            </button>
+            {selectMode && (
+              <>
+                <button
+                  onClick={selectShown}
+                  disabled={filtered.length === 0}
+                  className="rounded-lg border border-vt-border px-3 py-2 text-xs text-vt-muted hover:bg-vt-surface2 disabled:opacity-50"
+                >
+                  Select shown
+                </button>
+                <button
+                  onClick={() => void handleRefetch([...selected])}
+                  disabled={refetching || selected.size === 0}
+                  className="rounded-lg bg-vt-teal px-3 py-2 text-xs font-medium text-vt-bg hover:brightness-110 disabled:opacity-50"
+                >
+                  {refetching ? 'Refreshing…' : `Refresh ${selected.size} preview${selected.size === 1 ? '' : 's'}`}
+                </button>
+              </>
+            )}
+            <IconButton onClick={() => void handleRefetch()} title="Refresh all previews">
               <RefreshIcon size={16} className={refetching ? 'animate-spin' : undefined} />
             </IconButton>
             <IconButton onClick={() => void handleCheckDeadLinks()} title="Check all bookmarks for dead links">
@@ -365,15 +413,27 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
               listView ? (
                 <article
                   key={b.id}
-                  draggable
+                  draggable={!selectMode}
                   onDragStart={(e) => {
                     e.dataTransfer.setData('text/vaultic-bookmark-id', b.id)
                     e.dataTransfer.effectAllowed = 'move'
                   }}
                   className={`flex items-center gap-3 rounded-xl border bg-vt-surface px-3.5 py-2.5 ${
-                    b.linkStatus === 'dead' ? 'border-vt-danger/50' : 'border-vt-border'
+                    selected.has(b.id)
+                      ? 'border-vt-teal'
+                      : b.linkStatus === 'dead'
+                        ? 'border-vt-danger/50'
+                        : 'border-vt-border'
                   }`}
                 >
+                  {selectMode && (
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${b.title}`}
+                      checked={selected.has(b.id)}
+                      onChange={() => toggleSelected(b.id)}
+                    />
+                  )}
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-vt-surface2 text-sm font-semibold text-vt-muted">
                     {b.host.replace(/^www\./, '').charAt(0).toUpperCase()}
                   </span>
@@ -415,15 +475,29 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
               ) : (
               <article
                 key={b.id}
-                draggable
+                draggable={!selectMode}
                 onDragStart={(e) => {
                   e.dataTransfer.setData('text/vaultic-bookmark-id', b.id)
                   e.dataTransfer.effectAllowed = 'move'
                 }}
-                className={`flex flex-col overflow-hidden rounded-xl border bg-vt-surface ${
-                  b.linkStatus === 'dead' ? 'border-vt-danger/50' : 'border-vt-border'
+                className={`relative flex flex-col overflow-hidden rounded-xl border bg-vt-surface ${
+                  selected.has(b.id)
+                    ? 'border-vt-teal'
+                    : b.linkStatus === 'dead'
+                      ? 'border-vt-danger/50'
+                      : 'border-vt-border'
                 }`}
               >
+                {selectMode && (
+                  <label className="absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md bg-vt-bg/80">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${b.title}`}
+                      checked={selected.has(b.id)}
+                      onChange={() => toggleSelected(b.id)}
+                    />
+                  </label>
+                )}
                 {b.previewImage && b.sensitive && !revealedIds.has(b.id) ? (
                   <button
                     type="button"
