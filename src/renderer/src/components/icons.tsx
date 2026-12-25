@@ -83,7 +83,7 @@ export function PlusIcon(props: IconProps): JSX.Element {
   return (
     <Svg {...props}>
       <path d="M5 12h14" />
-      <path d="m12 5 7 7-7 7" />
+      <path d="M12 5v14" />
     </Svg>
   )
 }
@@ -161,6 +161,16 @@ export function BookmarkIcon(props: IconProps): JSX.Element {
   return (
     <Svg {...props}>
       <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+    </Svg>
+  )
+}
+
+export function ImageIcon(props: IconProps): JSX.Element {
+  return (
+    <Svg {...props}>
+      <rect x="4" y="4" width="16" height="16" />
+      <path d="m4 16 5-5 11 9" />
+      <path d="M15 9h.01" />
     </Svg>
   )
 }

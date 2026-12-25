@@ -5,9 +5,10 @@ interface PageHeaderProps {
   title: string
   searchPlaceholder?: string
   actions?: ReactNode
+  toolbar?: ReactNode
 }
 
-export function PageHeader({ title, searchPlaceholder, actions }: PageHeaderProps): JSX.Element {
+export function PageHeader({ title, searchPlaceholder, actions, toolbar }: PageHeaderProps): JSX.Element {
   const { search, setSearch, focusSearchToken } = useVaultStore()
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -33,6 +34,7 @@ export function PageHeader({ title, searchPlaceholder, actions }: PageHeaderProp
         )}
         {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
+      {toolbar && <div className="flex w-full flex-wrap items-center gap-2">{toolbar}</div>}
     </div>
   )
 }

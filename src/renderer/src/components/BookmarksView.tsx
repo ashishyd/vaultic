@@ -15,12 +15,16 @@ import {
   GlassesIcon,
   RefreshIcon,
   EyeIcon,
-  AlertTriangleIcon
+  AlertTriangleIcon,
+  ImageIcon
 } from './icons'
 
 function isXHost(host: string): boolean {
   return /(^|\.)(x\.com|twitter\.com)$/i.test(host)
 }
+
+const TOOL_BUTTON =
+  'inline-flex h-9 items-center gap-1.5 rounded-lg border border-vt-border px-3 text-xs text-vt-muted hover:bg-vt-surface2 disabled:opacity-50'
 
 function formatLastVisited(ts: number): string {
   const diffMs = Date.now() - ts
@@ -330,6 +334,18 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
     })
   }
 
+  const xButton = bookmarks.some((b) => isXHost(b.host)) && (
+    <button
+      onClick={() => void handleCollectX()}
+      disabled={collectingX}
+      title="Sign in to X and collect video thumbnails"
+      className={TOOL_BUTTON}
+    >
+      <ImageIcon size={14} />
+      {collectingX ? 'Collecting…' : 'X thumbnails'}
+    </button>
+  )
+
   return (
     <div className="flex h-full flex-col">
       <PageHeader
@@ -337,70 +353,6 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
         searchPlaceholder="Search bookmarks…"
         actions={
           <>
-            <div role="group" aria-label="View" className="flex h-9 overflow-hidden rounded-lg border border-vt-border text-xs">
-              {(['Grid', 'List'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  aria-pressed={listView === (mode === 'List')}
-                  onClick={() => setListView(mode === 'List')}
-                  className={`h-full px-3 ${listView === (mode === 'List') ? 'bg-vt-surface2 text-vt-text' : 'text-vt-muted'}`}
-                >
-                  {mode}
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={toggleSelectMode}
-              className="h-9 rounded-lg border border-vt-border px-3 text-xs text-vt-muted hover:bg-vt-surface2"
-            >
-              {selectMode ? 'Cancel' : 'Select'}
-            </button>
-            {selectMode && (
-              <>
-                <button
-                  onClick={selectShown}
-                  disabled={filtered.length === 0}
-                  className="h-9 rounded-lg border border-vt-border px-3 text-xs text-vt-muted hover:bg-vt-surface2 disabled:opacity-50"
-                >
-                  Select shown
-                </button>
-                <button
-                  onClick={() => void handleRefetch([...selected])}
-                  disabled={refetching || selected.size === 0}
-                  className="h-9 rounded-lg bg-vt-teal px-3 text-xs font-medium text-vt-bg hover:brightness-110 disabled:opacity-50"
-                >
-                  {refetching ? 'Refreshing…' : `Refresh ${selected.size} preview${selected.size === 1 ? '' : 's'}`}
-                </button>
-              </>
-            )}
-            {bookmarks.some((b) => isXHost(b.host)) && (
-              <button
-                onClick={() => void handleCollectX()}
-                disabled={collectingX}
-                title="Sign in to X and collect video thumbnails"
-                className="h-9 rounded-lg border border-vt-border px-3 text-xs text-vt-muted hover:bg-vt-surface2 disabled:opacity-50"
-              >
-                {collectingX ? 'Collecting…' : 'X thumbnails'}
-              </button>
-            )}
-            <IconButton className="h-9 w-9" onClick={() => void handleRefetch()} title="Refresh all previews">
-              <RefreshIcon size={16} className={refetching ? 'animate-spin' : undefined} />
-            </IconButton>
-            <IconButton className="h-9 w-9" onClick={() => void handleCheckDeadLinks()} title="Check all bookmarks for dead links">
-              <AlertTriangleIcon size={16} className={checkingDead ? 'animate-pulse' : undefined} />
-            </IconButton>
-            {deadCount > 0 && (
-              <button
-                onClick={() => setShowDeadOnly((v) => !v)}
-                className={`h-9 rounded-lg border px-3 text-xs font-medium ${
-                  showDeadOnly
-                    ? 'border-vt-danger bg-vt-danger/10 text-vt-danger'
-                    : 'border-vt-border text-vt-danger hover:bg-vt-surface2'
-                }`}
-              >
-                {showDeadOnly ? 'Showing dead links' : `${deadCount} dead link${deadCount === 1 ? '' : 's'}`}
-              </button>
-            )}
             <button
               onClick={onImport}
               className="h-9 rounded-lg border border-vt-border px-3 text-xs hover:bg-vt-surface2"
@@ -415,6 +367,77 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
               <PlusIcon size={14} />
             </button>
           </>
+        }
+        toolbar={
+          selectMode ? (
+            <>
+              <button onClick={toggleSelectMode} className={TOOL_BUTTON}>
+                Cancel
+              </button>
+              <button onClick={selectShown} disabled={filtered.length === 0} className={TOOL_BUTTON}>
+                Select shown
+              </button>
+              <span role="status" className="ml-1 text-xs">
+                {selected.size} selected
+              </span>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {xButton}
+                <button
+                  onClick={() => void handleRefetch([...selected])}
+                  disabled={refetching || selected.size === 0}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-vt-teal px-3 text-xs font-medium text-vt-bg hover:brightness-110 disabled:opacity-50"
+                >
+                  <RefreshIcon size={14} className={refetching ? 'animate-spin' : undefined} />
+                  {refetching ? 'Refreshing…' : `Refresh ${selected.size} preview${selected.size === 1 ? '' : 's'}`}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div role="group" aria-label="View" className="flex h-9 overflow-hidden rounded-lg border border-vt-border text-xs">
+                {(['Grid', 'List'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    aria-pressed={listView === (mode === 'List')}
+                    onClick={() => setListView(mode === 'List')}
+                    className={`h-full px-3 ${listView === (mode === 'List') ? 'bg-vt-surface2 text-vt-text' : 'text-vt-muted'}`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+              <button onClick={toggleSelectMode} className={TOOL_BUTTON}>
+                Select
+              </button>
+              {deadCount > 0 && (
+                <button
+                  onClick={() => setShowDeadOnly((v) => !v)}
+                  className={`h-9 rounded-lg border px-3 text-xs font-medium ${
+                    showDeadOnly
+                      ? 'border-vt-danger bg-vt-danger/10 text-vt-danger'
+                      : 'border-vt-border text-vt-danger hover:bg-vt-surface2'
+                  }`}
+                >
+                  {showDeadOnly ? 'Showing dead links' : `${deadCount} dead link${deadCount === 1 ? '' : 's'}`}
+                </button>
+              )}
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {xButton}
+                <button onClick={() => void handleRefetch()} title="Refresh all previews" className={TOOL_BUTTON}>
+                  <RefreshIcon size={14} className={refetching ? 'animate-spin' : undefined} />
+                  Refresh previews
+                </button>
+                <button
+                  onClick={() => void handleCheckDeadLinks()}
+                  title="Check all bookmarks for dead links"
+                  className={TOOL_BUTTON}
+                >
+                  <AlertTriangleIcon size={14} className={checkingDead ? 'animate-pulse' : undefined} />
+                  Check links
+                </button>
+              </div>
+            </>
+          )
         }
       />
 
@@ -516,7 +539,7 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
                     e.dataTransfer.setData('text/vaultic-bookmark-id', b.id)
                     e.dataTransfer.effectAllowed = 'move'
                   }}
-                  className={`flex items-center gap-3 rounded-xl border bg-vt-surface px-3.5 py-2.5 ${
+                  className={`flex items-center gap-3 rounded-xl border bg-vt-surface py-2.5 pl-3.5 pr-1.5 ${
                     selected.has(b.id)
                       ? 'border-vt-teal'
                       : b.linkStatus === 'dead'
@@ -545,14 +568,14 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
                       {b.linkStatus === 'dead' && <span className="text-vt-danger"> · Link appears dead</span>}
                     </p>
                   </div>
-                  <span className="hidden shrink-0 text-[11px] text-vt-muted sm:block">
+                  <span className="hidden w-36 shrink-0 text-[11px] text-vt-muted sm:block">
                     {b.visitCount > 0 && b.lastVisitedAt ? `${b.visitCount}× · ${formatLastVisited(b.lastVisitedAt)}` : 'Not visited yet'}
                   </span>
-                  <div className="flex shrink-0 items-center gap-0.5">
+                  <div className="flex shrink-0 items-center">
                     <button
                       onClick={() => void handleOpen(b.id)}
                       title="Open (Touch ID)"
-                      className="rounded-lg border-none bg-vt-surface2 px-3 py-1.5 text-xs hover:brightness-125"
+                      className="mr-1.5 h-[30px] rounded-lg border-none bg-vt-surface2 px-3.5 text-xs hover:brightness-125"
                     >
                       Open
                     </button>
@@ -646,11 +669,11 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
                   )}
                 </div>
 
-                <div className="flex gap-0.5 px-2 pb-2">
+                <div className="flex items-center pb-3 pl-3.5 pr-1.5">
                   <button
                     onClick={() => void handleOpen(b.id)}
                     title="Open (Touch ID)"
-                    className="flex-1 rounded-lg border-none bg-vt-surface2 py-1.5 text-xs hover:brightness-125"
+                    className="mr-1.5 h-[30px] flex-1 rounded-lg border-none bg-vt-surface2 text-xs hover:brightness-125"
                   >
                     Open
                   </button>
