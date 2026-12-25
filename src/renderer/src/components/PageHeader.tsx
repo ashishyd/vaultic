@@ -18,18 +18,21 @@ export function PageHeader({ title, searchPlaceholder, actions }: PageHeaderProp
   }, [focusSearchToken, searchPlaceholder])
 
   return (
-    <div className="flex flex-wrap items-center gap-4 border-b border-vt-border px-7 py-5">
+    <div className="flex flex-wrap items-center gap-3 border-b border-vt-border px-7 py-4">
       <h1 className="shrink-0 text-xl font-semibold">{title}</h1>
-      {searchPlaceholder && (
-        <input aria-label={searchPlaceholder}
-          ref={inputRef}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={searchPlaceholder}
-          className="min-w-[160px] max-w-xs flex-1 rounded-lg border border-vt-border bg-vt-surface2 px-3 py-2 text-sm outline-none focus:border-vt-teal"
-        />
-      )}
-      {actions && <div className="ml-auto flex flex-wrap justify-end gap-2">{actions}</div>}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        {searchPlaceholder && (
+          <input
+            aria-label={searchPlaceholder}
+            ref={inputRef}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={searchPlaceholder}
+            className="h-9 min-w-[160px] flex-1 rounded-lg border border-vt-border bg-vt-surface2 px-3 text-sm outline-none focus:border-vt-teal"
+          />
+        )}
+        {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
     </div>
   )
 }

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useVaultStore } from '../stores/vault-store'
 import { useToastStore } from '../stores/toast-store'
+import type { BookmarkSummary } from '../../../preload/api-types'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ImageLightbox } from './ImageLightbox'
 import { ModalBackdrop } from './ModalBackdrop'
@@ -16,6 +17,10 @@ import {
   EyeIcon,
   AlertTriangleIcon
 } from './icons'
+
+function isXHost(host: string): boolean {
+  return /(^|\.)(x\.com|twitter\.com)$/i.test(host)
+}
 
 function formatLastVisited(ts: number): string {
   const diffMs = Date.now() - ts
@@ -53,17 +58,45 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
   const [renaming, setRenaming] = useState(false)
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null)
   const [listView, setListView] = useState(false)
+  const [pendingDead, setPendingDead] = useState<BookmarkSummary[] | null>(null)
+  const awaitingSettle = useRef(false)
+  const deadAtWaveStart = useRef<Set<string>>(new Set())
+
+  function markPreviewWave(): void {
+    deadAtWaveStart.current = new Set(
+      useVaultStore.getState().bookmarks.filter((b) => b.linkStatus === 'dead').map((b) => b.id)
+    )
+    awaitingSettle.current = true
+  }
 
   useEffect(() => {
     if (bookmarkPreviewBackfillTriggered || bookmarks.length === 0) return
     if (!bookmarks.some((b) => !b.previewFetchedAt)) return
     setBookmarkPreviewBackfillTriggered(true)
+    markPreviewWave()
     void window.vaultAPI.fetchMissingBookmarkPreviews().then((result) => {
       if (result.success && result.queued) {
         push(`Fetching previews for ${result.queued} bookmark${result.queued === 1 ? '' : 's'}…`, 'info')
+      } else {
+        awaitingSettle.current = false
       }
     })
   }, [bookmarks, bookmarkPreviewBackfillTriggered, setBookmarkPreviewBackfillTriggered, push])
+
+  useEffect(() => {
+    return window.vaultAPI.onPreviewsSettled(() => {
+      if (!awaitingSettle.current) return
+      awaitingSettle.current = false
+      void refresh().then(() => {
+        const newlyDead = useVaultStore
+          .getState()
+          .bookmarks.filter(
+            (b) => isXHost(b.host) && b.linkStatus === 'dead' && !deadAtWaveStart.current.has(b.id)
+          )
+        if (newlyDead.length > 0) setPendingDead(newlyDead)
+      })
+    })
+  }, [refresh])
 
   const deadCount = useMemo(() => bookmarks.filter((b) => b.linkStatus === 'dead').length, [bookmarks])
 
@@ -141,8 +174,10 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
   async function handleRefetch(ids?: string[]): Promise<void> {
     setRefetching(true)
     try {
+      markPreviewWave()
       const result = await window.vaultAPI.refetchAllBookmarkPreviews(ids)
       if (result.success) {
+        if (!result.queued) awaitingSettle.current = false
         push(
           result.queued
             ? `Refreshing previews for ${result.queued} bookmark${result.queued === 1 ? '' : 's'}…`
@@ -154,6 +189,7 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
           setSelected(new Set())
         }
       } else {
+        awaitingSettle.current = false
         push(result.error ?? 'Touch ID failed or was cancelled', 'error')
       }
     } finally {
@@ -164,8 +200,10 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
   async function handleCheckDeadLinks(): Promise<void> {
     setCheckingDead(true)
     try {
+      markPreviewWave()
       const result = await window.vaultAPI.checkDeadLinks()
       if (result.success) {
+        if (!result.queued) awaitingSettle.current = false
         push(
           result.queued
             ? `Checking ${result.queued} bookmark${result.queued === 1 ? '' : 's'} for dead links…`
@@ -173,11 +211,32 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
           'info'
         )
       } else {
+        awaitingSettle.current = false
         push(result.error ?? 'Touch ID failed or was cancelled', 'error')
       }
     } finally {
       setCheckingDead(false)
     }
+  }
+
+  async function handleRemoveDeadX(): Promise<void> {
+    if (!pendingDead) return
+    const items = pendingDead
+    setPendingDead(null)
+    for (const b of items) await window.vaultAPI.deleteBookmark(b.id)
+    await refresh()
+    const label = items.length === 1 ? `"${items[0].title}"` : `${items.length} dead X posts`
+    push(`Removed ${label}`, 'success', {
+      durationMs: 6000,
+      action: {
+        label: 'Undo',
+        onClick: async () => {
+          for (const b of items) await window.vaultAPI.restoreBookmark(b.id)
+          await refresh()
+          push('Restored', 'success')
+        }
+      }
+    })
   }
 
   function startRenameFolder(folder: string): void {
@@ -249,13 +308,13 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
         searchPlaceholder="Search bookmarks…"
         actions={
           <>
-            <div role="group" aria-label="View" className="flex overflow-hidden rounded-lg border border-vt-border text-xs">
+            <div role="group" aria-label="View" className="flex h-9 overflow-hidden rounded-lg border border-vt-border text-xs">
               {(['Grid', 'List'] as const).map((mode) => (
                 <button
                   key={mode}
                   aria-pressed={listView === (mode === 'List')}
                   onClick={() => setListView(mode === 'List')}
-                  className={`px-3 py-2 ${listView === (mode === 'List') ? 'bg-vt-surface2 text-vt-text' : 'text-vt-muted'}`}
+                  className={`h-full px-3 ${listView === (mode === 'List') ? 'bg-vt-surface2 text-vt-text' : 'text-vt-muted'}`}
                 >
                   {mode}
                 </button>
@@ -263,7 +322,7 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
             </div>
             <button
               onClick={toggleSelectMode}
-              className="rounded-lg border border-vt-border px-3 py-2 text-xs text-vt-muted hover:bg-vt-surface2"
+              className="h-9 rounded-lg border border-vt-border px-3 text-xs text-vt-muted hover:bg-vt-surface2"
             >
               {selectMode ? 'Cancel' : 'Select'}
             </button>
@@ -272,29 +331,29 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
                 <button
                   onClick={selectShown}
                   disabled={filtered.length === 0}
-                  className="rounded-lg border border-vt-border px-3 py-2 text-xs text-vt-muted hover:bg-vt-surface2 disabled:opacity-50"
+                  className="h-9 rounded-lg border border-vt-border px-3 text-xs text-vt-muted hover:bg-vt-surface2 disabled:opacity-50"
                 >
                   Select shown
                 </button>
                 <button
                   onClick={() => void handleRefetch([...selected])}
                   disabled={refetching || selected.size === 0}
-                  className="rounded-lg bg-vt-teal px-3 py-2 text-xs font-medium text-vt-bg hover:brightness-110 disabled:opacity-50"
+                  className="h-9 rounded-lg bg-vt-teal px-3 text-xs font-medium text-vt-bg hover:brightness-110 disabled:opacity-50"
                 >
                   {refetching ? 'Refreshing…' : `Refresh ${selected.size} preview${selected.size === 1 ? '' : 's'}`}
                 </button>
               </>
             )}
-            <IconButton onClick={() => void handleRefetch()} title="Refresh all previews">
+            <IconButton className="h-9 w-9" onClick={() => void handleRefetch()} title="Refresh all previews">
               <RefreshIcon size={16} className={refetching ? 'animate-spin' : undefined} />
             </IconButton>
-            <IconButton onClick={() => void handleCheckDeadLinks()} title="Check all bookmarks for dead links">
+            <IconButton className="h-9 w-9" onClick={() => void handleCheckDeadLinks()} title="Check all bookmarks for dead links">
               <AlertTriangleIcon size={16} className={checkingDead ? 'animate-pulse' : undefined} />
             </IconButton>
             {deadCount > 0 && (
               <button
                 onClick={() => setShowDeadOnly((v) => !v)}
-                className={`rounded-lg border px-3 py-2 text-xs font-medium ${
+                className={`h-9 rounded-lg border px-3 text-xs font-medium ${
                   showDeadOnly
                     ? 'border-vt-danger bg-vt-danger/10 text-vt-danger'
                     : 'border-vt-border text-vt-danger hover:bg-vt-surface2'
@@ -305,13 +364,13 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
             )}
             <button
               onClick={onImport}
-              className="rounded-lg border border-vt-border px-3.5 py-2 text-sm hover:bg-vt-surface2"
+              className="h-9 rounded-lg border border-vt-border px-3 text-xs hover:bg-vt-surface2"
             >
               Import from Chrome
             </button>
             <button
               onClick={onAdd}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-vt-teal px-3.5 py-2 text-sm font-medium text-vt-bg hover:brightness-110"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-vt-teal px-3 text-xs font-medium text-vt-bg hover:brightness-110"
             >
               Add link
               <PlusIcon size={14} />
@@ -575,6 +634,24 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
           </div>
         )}
       </div>
+
+      {pendingDead && (
+        <ConfirmDialog
+          title={pendingDead.length === 1 ? 'This X post looks gone' : `${pendingDead.length} X posts look gone`}
+          message={
+            pendingDead.length === 1
+              ? `"${pendingDead[0].title}" returned 404. Keep the bookmark, or remove it?`
+              : `${pendingDead
+                  .slice(0, 8)
+                  .map((b) => b.title)
+                  .join(', ')}${pendingDead.length > 8 ? '…' : ''} — keep them, or remove them?`
+          }
+          cancelLabel="Keep"
+          confirmLabel="Remove"
+          onCancel={() => setPendingDead(null)}
+          onConfirm={() => void handleRemoveDeadX()}
+        />
+      )}
 
       {pendingDelete && (
         <ConfirmDialog

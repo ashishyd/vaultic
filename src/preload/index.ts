@@ -158,6 +158,11 @@ const vaultAPI: VaultAPI = {
     ipcRenderer.on('vault:bookmarksUpdated', listener)
     return () => ipcRenderer.removeListener('vault:bookmarksUpdated', listener)
   },
+  onPreviewsSettled: (callback) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('vault:previewsSettled', listener)
+    return () => ipcRenderer.removeListener('vault:previewsSettled', listener)
+  },
 
   hasRecovery: () => ipcRenderer.invoke('vault:hasRecovery'),
   setupRecovery: (passphrase) => ipcRenderer.invoke('vault:setupRecovery', passphrase),

@@ -431,6 +431,8 @@ export interface VaultAPI {
 
   /** Fires when background bookmark-preview fetches finish (debounced). Returns an unsubscribe function. */
   onBookmarksUpdated: (callback: () => void) => () => void
+  /** Fires once the preview queue is idle after a fetch wave. */
+  onPreviewsSettled: (callback: () => void) => () => void
 
   // Emergency recovery access — a second, independent unlock path (separate
   // passphrase + keyslot) in case the master password is forgotten.

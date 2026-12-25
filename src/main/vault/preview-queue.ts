@@ -18,14 +18,21 @@ let active = 0
 const queue: QueueItem[] = []
 let broadcastTimer: ReturnType<typeof setTimeout> | null = null
 
+function sendToWindows(channel: string): void {
+  for (const w of BrowserWindow.getAllWindows()) {
+    w.webContents.send(channel)
+  }
+}
+
 /** Tells open windows to re-list bookmarks; coalesced so a big backfill doesn't spam IPC. */
 function scheduleBroadcast(): void {
   if (broadcastTimer) return
   broadcastTimer = setTimeout(() => {
     broadcastTimer = null
-    for (const w of BrowserWindow.getAllWindows()) {
-      w.webContents.send('vault:bookmarksUpdated')
-    }
+    sendToWindows('vault:bookmarksUpdated')
+    // Only after the queue is idle — the renderer uses this to offer Keep/Remove
+    // for X posts that 404'd during this fetch wave.
+    if (active === 0 && queue.length === 0) sendToWindows('vault:previewsSettled')
   }, BROADCAST_DEBOUNCE_MS)
 }
 
@@ -42,6 +49,7 @@ async function runOne(item: QueueItem): Promise<void> {
   } finally {
     active--
     pump()
+    if (active === 0 && queue.length === 0) scheduleBroadcast()
   }
 }
 
