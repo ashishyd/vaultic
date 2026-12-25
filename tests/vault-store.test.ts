@@ -73,4 +73,10 @@ test('vault persistence, history, restore and password change', async () => {
   const logo = { image: 'data:image/png;base64,BB' }
   assert.equal((await vault.saveBookmarkPreview(bookmark.id, logo, 'ok', true))?.previewImage, 'data:image/png;base64,AA')
   assert.equal((await vault.saveBookmarkPreview(bookmark.id, logo, 'ok'))?.previewImage, logo.image)
+
+  // X hides most media when logged out, so a refresh that finds none keeps the stored thumbnail.
+  const post = await vault.addBookmark({ title: 'x', url: 'https://x.com/u/status/1' })
+  await vault.saveBookmarkPreview(post.id, { title: 'Clip', image: 'data:image/png;base64,CC' }, 'ok')
+  assert.equal((await vault.saveBookmarkPreview(post.id, { title: 'Clip' }, 'ok', true))?.previewImage, 'data:image/png;base64,CC')
+  assert.equal((await vault.saveBookmarkPreview(post.id, { title: 'Clip' }, 'ok'))?.previewImage, 'data:image/png;base64,CC')
 })

@@ -224,8 +224,19 @@ export interface VaultAPI {
    * new image is found). Pass ids to refresh only those; omit to refresh all.
    */
   refetchAllBookmarkPreviews: (ids?: string[]) => Promise<{ success: boolean; queued?: number; error?: string }>
+  /**
+   * Opens an X window for the user to sign in, then saves each post's video still. Pass ids
+   * to do only those; omit for every X post without one. Posts X says no longer exist are
+   * moved to Trash and returned in `removed`. Resolves when the window closes.
+   */
+  collectXThumbnails: (ids?: string[]) => Promise<
+    | { success: true; saved: number; removed: string[]; total: number; stopped?: 'closed' | 'misses' | 'failed' }
+    | { success: false; error: string }
+  >
   /** Re-verifies every bookmark's liveness (not just ones missing a thumbnail), flagging dead links. */
   checkDeadLinks: () => Promise<{ success: boolean; queued?: number; error?: string }>
+  /** Clears the X session saved for the thumbnail collector. The next run asks you to sign in again. */
+  signOutOfX: () => Promise<{ success: boolean; error?: string }>
   listSensitiveFolders: () => Promise<string[]>
   setFolderSensitive: (folder: string, sensitive: boolean) => Promise<{ success: boolean; error?: string }>
   setBookmarkSensitive: (id: string, sensitive: boolean) => Promise<BookmarkSummary | null>

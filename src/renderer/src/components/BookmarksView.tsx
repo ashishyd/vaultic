@@ -48,6 +48,7 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
   const [lightboxImage, setLightboxImage] = useState<string | null>(null)
   const [refetching, setRefetching] = useState(false)
   const [checkingDead, setCheckingDead] = useState(false)
+  const [collectingX, setCollectingX] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set())
@@ -197,6 +198,27 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
     }
   }
 
+  async function handleCollectX(): Promise<void> {
+    setCollectingX(true)
+    try {
+      const result = await window.vaultAPI.collectXThumbnails(selected.size > 0 ? [...selected] : undefined)
+      if (!result.success) {
+        push(result.error, 'error')
+        return
+      }
+      await refresh()
+      if (result.removed.length > 0) pushRemoved(result.removed, `${result.removed.length} gone X posts`)
+      const counts = `Saved ${result.saved} of ${result.total} X thumbnails`
+      if (result.total === 0) push('No X posts need a thumbnail', 'info')
+      else if (result.stopped === 'misses') {
+        push(`${counts}. Stopped: X showed no media for several posts in a row`, 'error')
+      } else if (result.stopped === 'failed') push(`${counts}. Stopped: the vault locked or could not save`, 'error')
+      else push(counts, result.saved > 0 ? 'success' : 'info')
+    } finally {
+      setCollectingX(false)
+    }
+  }
+
   async function handleCheckDeadLinks(): Promise<void> {
     setCheckingDead(true)
     try {
@@ -226,12 +248,19 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
     for (const b of items) await window.vaultAPI.deleteBookmark(b.id)
     await refresh()
     const label = items.length === 1 ? `"${items[0].title}"` : `${items.length} dead X posts`
+    pushRemoved(
+      items.map((b) => b.id),
+      label
+    )
+  }
+
+  function pushRemoved(ids: string[], label: string): void {
     push(`Removed ${label}`, 'success', {
       durationMs: 6000,
       action: {
         label: 'Undo',
         onClick: async () => {
-          for (const b of items) await window.vaultAPI.restoreBookmark(b.id)
+          for (const id of ids) await window.vaultAPI.restoreBookmark(id)
           await refresh()
           push('Restored', 'success')
         }
@@ -343,6 +372,16 @@ export function BookmarksView({ onEdit, onAdd, onImport }: BookmarksViewProps): 
                   {refetching ? 'Refreshing…' : `Refresh ${selected.size} preview${selected.size === 1 ? '' : 's'}`}
                 </button>
               </>
+            )}
+            {bookmarks.some((b) => isXHost(b.host)) && (
+              <button
+                onClick={() => void handleCollectX()}
+                disabled={collectingX}
+                title="Sign in to X and collect video thumbnails"
+                className="h-9 rounded-lg border border-vt-border px-3 text-xs text-vt-muted hover:bg-vt-surface2 disabled:opacity-50"
+              >
+                {collectingX ? 'Collecting…' : 'X thumbnails'}
+              </button>
             )}
             <IconButton className="h-9 w-9" onClick={() => void handleRefetch()} title="Refresh all previews">
               <RefreshIcon size={16} className={refetching ? 'animate-spin' : undefined} />

@@ -1,5 +1,5 @@
 import { ephemeralFetch } from './ephemeral-fetch'
-import { renderPageHtml } from './rendered-page'
+import { renderPageHtml, renderTwitterVideoThumb } from './rendered-page'
 
 const MAX_BYTES = 300_000
 // og:image assets are routinely 500KB-1MB (e.g. GitHub's homepage og:image is ~605KB) —
@@ -102,11 +102,31 @@ function resolveImageUrl(raw: string, pageUrl: string): string | null {
 const IMG_SRC_ATTR = /(?:data-src|data-original|data-lazy-src|data-lazy|src)=["']([^"']+)["']/i
 // "logo" is intentionally broad: tube/blog headers name the mark logofinal, logo.png, is-logo-image.
 const JUNK_IMAGE_PATTERN =
-  /sprite|spacer|pixel|blank|loading|placeholder|1x1|avatar|favicon|apple-touch|icon[-_.]|[/_.-]icon|logo|profile_images/i
+  /sprite|spacer|pixel|blank|loading|placeholder|1x1|avatar|favicon|apple-touch|icon[-_.]|[/_.-]icon|logo|profile_images|default_profile/i
+// X's own card art and site chrome — never the post's photo or video still.
+const TWITTER_DEFAULT_IMAGE = /(?:^|\.)(?:jf\.x\.com|abs\.twimg\.com|ton\.twimg\.com)(?:\/|$)|profile_images|default_profile/i
+const TWITTER_HOST = /(^|\.)(twitter\.com|x\.com)$/i
 const JUNK_IMG_CLASS = /\b(?:logo|is-logo|header-image|site-brand|custom-logo|wp-image-logo)\b/i
 
 function isJunkImageUrl(src: string): boolean {
-  return src.startsWith('data:') || JUNK_IMAGE_PATTERN.test(src)
+  return src.startsWith('data:') || JUNK_IMAGE_PATTERN.test(src) || isTwitterDefaultImage(src)
+}
+
+function isTwitterHost(url: string): boolean {
+  try {
+    return TWITTER_HOST.test(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
+function isTwitterDefaultImage(src: string): boolean {
+  try {
+    const parsed = new URL(src, 'https://x.com')
+    return TWITTER_DEFAULT_IMAGE.test(parsed.hostname) || TWITTER_DEFAULT_IMAGE.test(parsed.pathname)
+  } catch {
+    return TWITTER_DEFAULT_IMAGE.test(src)
+  }
 }
 
 /** Site chrome (header mark, favicon, banner) — never a video still. */
@@ -133,11 +153,15 @@ function isJunkImgTag(tag: string, src: string): boolean {
 function extractTwitterMedia(html: string): string[] {
   const found: string[] = []
   const re =
-    /https?:\/\/pbs\.twimg\.com\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb|card_img)\/[^"'\\\s<>]+/gi
-  for (const match of html.matchAll(re)) {
-    const raw = decodeHtmlEntities(match[0].replace(/\\\//g, '/'))
+    /(?:https?:)?\/\/pbs\.twimg\.com\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb|card_img)\/[^"'\\\s<>]+/gi
+  const unescaped = html.replace(/\\\//g, '/')
+  for (const match of unescaped.matchAll(re)) {
+    let raw = decodeHtmlEntities(match[0])
+    if (raw.startsWith('//')) raw = `https:${raw}`
     if (raw && !isJunkImageUrl(raw)) found.push(raw)
   }
+  // Prefer the large still when the page listed several sizes of the same asset.
+  found.sort((a, b) => Number(/name=large/i.test(b)) - Number(/name=large/i.test(a)))
   return found
 }
 
@@ -282,15 +306,8 @@ const OEMBED_ENDPOINTS: Array<[RegExp, string]> = [
 
 // X's logged-out HTML is a JS shell (title "X", no og:image). They still emit the
 // real card — tweet photo or video still — to crawlers. First-party; the URL stays on x.com.
-const TWITTER_HOST = /(^|\.)(twitter\.com|x\.com)$/i
-
 function pageUserAgent(url: string): string {
-  try {
-    if (TWITTER_HOST.test(new URL(url).hostname)) return 'Twitterbot/1.0'
-  } catch {
-    /* ignore */
-  }
-  return BROWSER_USER_AGENT
+  return isTwitterHost(url) ? 'Twitterbot/1.0' : BROWSER_USER_AGENT
 }
 
 /** Title and real thumbnail for a link on a known video site; null sends the caller on to the page itself. */
@@ -339,17 +356,20 @@ async function parsePreviewFromHtml(html: string, pageUrl: string): Promise<Link
   const openGraph = [extractMeta(html, 'og:image'), extractMeta(html, 'twitter:image'), extractMeta(html, 'thumbnailUrl')]
   // Player stills and a single VideoObject beat og:image: many tube sites put the
   // site mark (or a tiny first frame) in Open Graph and the real poster on the player.
+  const twitter = isTwitterHost(pageUrl)
   const preferred = [
     ...extractPlayerThumbnails(html),
     extractVideoObjectThumbnail(html),
     poster,
     ...extractTwitterMedia(html),
-    ...openGraph
+    ...(twitter ? [] : openGraph)
   ].flatMap((raw) => resolveIfImage(raw, pageUrl) || [])
   // Logo-ish og:image and the first content <img> stay as fallbacks when nothing
   // preferred fetches — a page whose only image is the site mark still gets one.
-  const lastResort = openGraph.flatMap((raw) => resolveAnyImage(raw, pageUrl) || [])
-  const imageUrls = [...new Set([...preferred, extractFallbackImage(html, pageUrl) ?? []].flat().concat(lastResort))]
+  // X is the exception: og:image is a generated card or the author's avatar.
+  const lastResort = twitter ? [] : openGraph.flatMap((raw) => resolveAnyImage(raw, pageUrl) || [])
+  const fallback = twitter ? undefined : extractFallbackImage(html, pageUrl)
+  const imageUrls = [...new Set([...preferred, fallback ?? []].flat().concat(lastResort))]
   if (!title && !description && imageUrls.length === 0) return null
 
   let image: string | undefined
@@ -484,10 +504,23 @@ export async function fetchLinkPreview(url: string, knownTitle?: string): Promis
         const html = res.body.toString('utf8')
         let preview = await parsePreviewFromHtml(html, url)
         // Some sites only add their thumbnail tag with JavaScript, so render the page once.
-        if (!preview?.image && /<script\b/i.test(html)) {
+        // Not X: its rendered page is full of other people's posts, so it gets the scoped lookup below.
+        if (!preview?.image && !isTwitterHost(url) && /<script\b/i.test(html)) {
           const rendered = await renderPageHtml(url)
           const late = rendered ? await parsePreviewFromHtml(rendered, url) : null
           if (late?.image) preview = late
+        }
+        // X video posts: crawler HTML usually has the still; if not, open the player and
+        // take its poster or a frame. Never keep the generated X card.
+        const looksLikeVideo = /video_thumb|video\.twimg\.com|tweet_video|<video\b/i.test(html)
+        if (isTwitterHost(url) && !preview?.image && looksLikeVideo) {
+          const captured = await renderTwitterVideoThumb(url)
+          if (captured?.image) {
+            preview = { title: preview?.title, description: preview?.description, image: captured.image }
+          } else if (captured?.poster && !isTwitterDefaultImage(captured.poster)) {
+            const image = await fetchImageAsDataUrl(captured.poster, url)
+            if (image) preview = { title: preview?.title, description: preview?.description, image }
+          }
         }
         if (preview) return { preview, status }
       }
@@ -499,6 +532,8 @@ export async function fetchLinkPreview(url: string, knownTitle?: string): Promis
   }
 
   if (status === 'dead') return { preview: null, status }
+  // Searching x.com for a missing post just surfaces someone else's media or the site card.
+  if (isTwitterHost(url)) return { preview: null, status }
 
   const titleQuery = knownTitle?.trim()
   const searchQuery = titleQuery && titleQuery !== url ? titleQuery : deriveQueryFromUrlSlug(url)

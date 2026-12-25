@@ -7,9 +7,14 @@ export interface CapturedPreview {
   image?: string
 }
 
-const TOOLBAR_HEIGHT = 48
+export const TOOLBAR_HEIGHT = 48
 
-function toolbarHtml(channel: string): string {
+export function toolbarHtml(
+  channel: string,
+  hint = 'Solve any challenge below, then:',
+  primary = 'Capture preview',
+  secondary = 'Cancel'
+): string {
   return `<!doctype html>
 <html>
 <head>
@@ -51,9 +56,9 @@ function toolbarHtml(channel: string): string {
 </style>
 </head>
 <body>
-  <span>Solve any challenge below, then:</span>
-  <button class="primary" id="capture">Capture preview</button>
-  <button id="cancel">Cancel</button>
+  <span id="status">${hint}</span>
+  <button class="primary" id="capture">${primary}</button>
+  <button id="cancel">${secondary}</button>
   <script>
     const { ipcRenderer } = require('electron')
     document.getElementById('capture').onclick = () => ipcRenderer.send(${JSON.stringify(channel)}, 'capture')

@@ -1,4 +1,4 @@
-import { ipcMain, clipboard, dialog, BrowserWindow, app, shell } from 'electron'
+import { ipcMain, clipboard, dialog, BrowserWindow, app, shell, nativeImage } from 'electron'
 import { unlink, writeFile } from 'fs/promises'
 import { resolve as resolvePath, join } from 'path'
 import { vaultStore, backupsDir, type TrashKind } from './vault-store'
@@ -16,7 +16,9 @@ import { scanBrowserBookmarks } from './chrome-bookmarks'
 import { fetchLinkPreview } from './link-preview'
 import { captureInteractivePreview } from './interactive-preview'
 import { openUrlIncognito } from './incognito'
-import { queuePreviewFetch, queuePreviewFetches } from './preview-queue'
+import { queuePreviewFetch, queuePreviewFetches, scheduleBroadcast } from './preview-queue'
+import { collectXThumbnails, signOutOfX } from './x-thumbnails'
+import { xPostId } from './rendered-page'
 import { getCloudSyncStatus, pushVaultToCloud, pullVaultFromCloud } from './cloud-sync'
 import { getBridgeInfo } from './browser-bridge'
 import { installNativeMessagingHost, getNativeHostInstallInfo } from './native-host-install'
@@ -350,6 +352,49 @@ export function registerVaultIpcHandlers(): void {
     // not the missing-preview backfill or a dead-link check.
     queuePreviewFetches(items, true)
     return { success: true as const, queued: items.length }
+  })
+
+  ipcMain.handle('vault:collectXThumbnails', async (_e, ids?: unknown) => {
+    const ok = await requireAuth('collect thumbnails for your X bookmarks')
+    if (!ok) return { success: false as const, error: 'Touch ID failed or was cancelled' }
+    // Without a selection, skip posts that already have a real still: X profile pictures
+    // are small squares. This also lets a stopped run carry on where it left off.
+    const needsImage = new Set(
+      vaultStore
+        .listBookmarks()
+        .filter((b) => {
+          // Posts already flagged dead are revisited, so the signed-in window can confirm them.
+          if (!b.previewImage || b.linkStatus === 'dead') return true
+          const { width, height } = nativeImage.createFromDataURL(b.previewImage).getSize()
+          return width > 0 && width === height && width <= 400
+        })
+        .map((b) => b.id)
+    )
+    const items = vaultStore
+      .listAllBookmarksForLinkCheck()
+      .filter((b) => xPostId(b.url) && (Array.isArray(ids) ? ids.includes(b.id) : needsImage.has(b.id)))
+    if (items.length === 0) return { success: true as const, saved: 0, removed: [], total: 0 }
+    const result = await collectXThumbnails(
+      items,
+      async (id, image) => {
+        await vaultStore.saveBookmarkPreview(id, { image })
+        scheduleBroadcast()
+      },
+      async (id) => {
+        // Soft delete: recoverable from Trash for 30 days.
+        await vaultStore.deleteBookmark(id)
+        scheduleBroadcast()
+      }
+    )
+    if (!result) return { success: false as const, error: 'The X window is already open' }
+    return { success: true as const, ...result }
+  })
+
+  ipcMain.handle('vault:signOutOfX', async () => {
+    const ok = await requireAuth('sign out of your saved X session')
+    if (!ok) return { success: false as const, error: 'Touch ID failed or was cancelled' }
+    await signOutOfX()
+    return { success: true as const }
   })
 
   ipcMain.handle('vault:checkDeadLinks', async () => {

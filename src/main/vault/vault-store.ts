@@ -900,9 +900,17 @@ class VaultStore {
     if (!b) return null
     // A fetch that finds no image (site down, bot check) must not erase a preview that has one.
     // Background checks (keepImage) never replace one either: sites often swap in a generic image.
-    if (!b.previewImage || (preview.image && !keepImage)) {
-      b.previewTitle = preview.title
-      b.previewDescription = preview.description
+    // X is the exception: only a post's own media gets this far, so it may replace a stored card.
+    let twitter = false
+    try {
+      twitter = /(^|\.)(twitter\.com|x\.com)$/i.test(new URL(b.url).hostname)
+    } catch {
+      /* ignore */
+    }
+    const replace = Boolean(preview.image) && (!keepImage || twitter || !b.previewImage)
+    if (!b.previewImage || replace) {
+      b.previewTitle = preview.title ?? b.previewTitle
+      b.previewDescription = preview.description ?? b.previewDescription
       b.previewImage = preview.image
     }
     b.previewFetchedAt = Date.now()

@@ -260,6 +260,21 @@ export function SettingsView(): JSX.Element {
     }
   }
 
+  const [signingOutOfX, setSigningOutOfX] = useState(false)
+
+  async function handleSignOutOfX(): Promise<void> {
+    setSigningOutOfX(true)
+    try {
+      const result = await window.vaultAPI.signOutOfX()
+      push(
+        result.success ? 'Signed out of X' : (result.error ?? 'Touch ID failed or was cancelled'),
+        result.success ? 'success' : 'error'
+      )
+    } finally {
+      setSigningOutOfX(false)
+    }
+  }
+
   async function handleChangePassword(): Promise<void> {
     setPasswordError(null)
     if (newPassword.length < 8) {
@@ -368,6 +383,18 @@ export function SettingsView(): JSX.Element {
                     </option>
                   ))}
                 </select>
+              </SettingRow>
+              <SettingRow
+                title="X sign-in for video thumbnails"
+                description="Saved in Vaultic so you don't sign in to X on every run. Sign out to clear it."
+              >
+                <button
+                  onClick={() => void handleSignOutOfX()}
+                  disabled={signingOutOfX}
+                  className="rounded-lg border border-vt-border px-3 py-1.5 text-sm text-vt-muted hover:bg-vt-surface2 disabled:opacity-50"
+                >
+                  {signingOutOfX ? 'Signing out…' : 'Sign out of X'}
+                </button>
               </SettingRow>
               <SettingRow title="Generated passwords" description="Used wherever Vaultic suggests a password.">
                 <select

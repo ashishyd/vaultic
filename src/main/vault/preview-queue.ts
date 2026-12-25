@@ -25,7 +25,7 @@ function sendToWindows(channel: string): void {
 }
 
 /** Tells open windows to re-list bookmarks; coalesced so a big backfill doesn't spam IPC. */
-function scheduleBroadcast(): void {
+export function scheduleBroadcast(): void {
   if (broadcastTimer) return
   broadcastTimer = setTimeout(() => {
     broadcastTimer = null

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'events'
 import { fetchLinkPreview } from '../src/main/vault/link-preview'
+import { xPostId, X_POST_GONE } from '../src/main/vault/rendered-page'
 import { net, rendered } from './electron-stub'
 
 /** Serves `routes` by exact URL (404 otherwise); each image's body is its own URL, so tests can tell them apart. */
@@ -12,7 +13,7 @@ function serve(routes: Record<string, string>): void {
       setHeader: () => {},
       abort: () => {},
       end: () => {
-        const isImage = url.endsWith('.jpg')
+        const isImage = /\.(?:jpg|jpeg|png|webp|gif)(?:\?|$)/i.test(url) || /pbs\.twimg\.com|jf\.x\.com/i.test(url)
         const res = Object.assign(new EventEmitter(), {
           statusCode: url in routes ? 200 : 404,
           headers: { 'content-type': isImage ? 'image/jpeg' : 'text/html' }
@@ -111,10 +112,50 @@ test('X posts use the tweet photo, not the profile picture', async () => {
   assert.equal(await imageFor(url), thumb)
 })
 
+test('X video posts use the video still, not the generated X card', async () => {
+  const url = 'https://x.com/u/status/2'
+  const card = 'https://jf.x.com/images/media-preview/2'
+  const thumb = 'https://pbs.twimg.com/amplify_video_thumb/9/img/still?format=webp&name=large'
+  serve({
+    [url]: `<title>Clip</title><meta property="og:image" content="${card}"><link rel="preload" href="${thumb}">`,
+    [card]: '',
+    [thumb]: ''
+  })
+  assert.equal(await imageFor(url), thumb)
+  serve({
+    [url]: `<title>Text</title><meta property="og:image" content="${card}">`,
+    [card]: ''
+  })
+  assert.equal(await imageFor(url), undefined)
+})
+
 test('a thumbnail added by the page scripts is found by rendering it', async () => {
   const url = 'https://js.test/v'
   serve({ [url]: '<title>t</title><script src="/app.js"></script>', 'https://js.test/late.jpg': '' })
   rendered.html = '<meta property="og:image" content="/late.jpg">'
   assert.equal(await imageFor(url), 'https://js.test/late.jpg')
   rendered.html = ''
+})
+
+test('only links to a single X post count as X posts', () => {
+  assert.equal(xPostId('https://x.com/u/status/123?s=20'), '123')
+  assert.equal(xPostId('https://mobile.twitter.com/u/status/123/video/1'), '123')
+  assert.equal(xPostId('https://x.com/u'), null)
+  assert.equal(xPostId('https://notx.com/u/status/123'), null)
+})
+
+test('only a clear "gone" message counts as a removed X post', () => {
+  for (const text of [
+    'Hmm...this page doesn’t exist. Try searching for something else.',
+    'This Post was deleted by the Post author.',
+    'This Post is from a suspended account.',
+    'This post is no longer available'
+  ]) assert(X_POST_GONE.test(text), text)
+  for (const text of [
+    'The content may be private, deleted or only available on the app.',
+    'This Post is unavailable.',
+    'You’re unable to view this Post because this account owner limits who can view their Posts.',
+    'Age-restricted adult content.',
+    'Something went wrong. Try reloading.'
+  ]) assert(!X_POST_GONE.test(text), text)
 })

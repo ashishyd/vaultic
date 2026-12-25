@@ -9,6 +9,7 @@ import { setupTrayAndHotkey } from './tray'
 import { startBrowserBridge } from './vault/browser-bridge'
 import { installNativeMessagingHost } from './vault/native-host-install'
 import { setPromptWindowOpener } from './vault/require-auth'
+import { isXRunActive } from './vault/x-thumbnails'
 import { clearCopiedSecret, hasCopiedSecret } from './vault/clipboard'
 
 const IDLE_CHECK_INTERVAL_MS = 10_000
@@ -18,6 +19,8 @@ function startAutoLockWatcher(): void {
     const { autoLockMinutes } = readSettings()
     if (autoLockMinutes <= 0) return
     if (!vaultStore.isUnlocked) return
+    // A long X thumbnail run needs the vault to save into. Screen lock and sleep below still lock.
+    if (isXRunActive()) return
 
     const idleSeconds = powerMonitor.getSystemIdleTime()
     if (idleSeconds >= autoLockMinutes * 60) {

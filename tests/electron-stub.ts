@@ -30,7 +30,8 @@ export class WebContentsView {
     setUserAgent: (): void => {},
     setWindowOpenHandler: (): void => {},
     loadURL: async (): Promise<void> => {},
-    executeJavaScript: async (): Promise<unknown> => ({ ready: true, html: rendered.html }),
+    executeJavaScript: async (code: string): Promise<unknown> =>
+      code.includes('videoWidth') ? {} : { ready: true, html: rendered.html },
     close: (): void => {}
   }
 }

@@ -87,3 +87,110 @@ export function renderPageHtml(url: string): Promise<string | null> {
   queue = result
   return result
 }
+
+/** The numeric post ID in an X/Twitter link, or null for profiles, searches and other sites. */
+export function xPostId(url: string): string | null {
+  try {
+    const { hostname, pathname } = new URL(url)
+    if (!/(^|\.)(twitter\.com|x\.com)$/i.test(hostname)) return null
+    return /\/status(?:es)?\/(\d+)/.exec(pathname)?.[1] ?? null
+  } catch {
+    return null
+  }
+}
+
+// X's wording for a post that is really gone. Deliberately not "unavailable", "limits who can
+// view", age-restricted or the signed-out "may be private, deleted": those can still be opened.
+export const X_POST_GONE =
+  /this page doesn[’']t exist|this (?:post|tweet) (?:was deleted|is no longer available|is from a suspended account|is from an account that no longer exists)/i
+
+/**
+ * Finds one post's own still, or draws a frame when its video has no poster. Scoped to the
+ * article that links to `postId`: the page also lists replies and other people's posts.
+ */
+export function twitterThumbScript(postId: string): string {
+  return `(async () => {
+  const junk = /profile_images|default_profile|jf\\.x\\.com|abs\\.twimg\\.com/i
+  const posterOf = (value) => (value && !junk.test(value) ? value : null)
+  const post = [...document.querySelectorAll('article')].find((article) =>
+    [...article.querySelectorAll('a[href*="/status/"]')].some((a) => a.pathname.split('/').includes('${postId}'))
+  )
+  if (!post) {
+    // Only trusted signed in; signed out X shows the same vague page for private and deleted posts.
+    const signedIn = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]')
+    const column = document.querySelector('[data-testid="primaryColumn"]')
+    return { gone: !!signedIn && !!column && ${X_POST_GONE}.test(column.innerText) }
+  }
+  const img = post.querySelector(
+    'img[src*="video_thumb"], img[src*="amplify_video_thumb"], img[src*="tweet_video_thumb"], img[src*="/media/"]'
+  )
+  const video = post.querySelector('video')
+  const poster = posterOf(video && video.getAttribute('poster')) || posterOf(img && (img.currentSrc || img.src))
+  if (poster) return { poster: poster }
+  if (!video) return {}
+  if (video.readyState < 2) {
+    await new Promise((resolve) => {
+      const done = () => resolve(null)
+      video.addEventListener('loadeddata', done, { once: true })
+      setTimeout(done, 4000)
+    })
+  }
+  if (!video.videoWidth || !video.videoHeight) return {}
+  const canvas = document.createElement('canvas')
+  canvas.width = video.videoWidth
+  canvas.height = video.videoHeight
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return {}
+  try {
+    ctx.drawImage(video, 0, 0)
+    return { image: canvas.toDataURL('image/jpeg', 0.82) }
+  } catch (e) {
+    return {}
+  }
+})()`
+}
+
+async function captureTwitterThumb(url: string): Promise<{ poster?: string; image?: string } | null> {
+  const postId = xPostId(url)
+  if (!postId) return null
+  const ses = getRenderSession()
+  const view = new WebContentsView({
+    webPreferences: { session: ses, sandbox: true, contextIsolation: true, backgroundThrottling: false }
+  })
+  const contents = view.webContents
+  try {
+    contents.setAudioMuted(true)
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    const deadline = Date.now() + LOAD_TIMEOUT_MS
+    void contents.loadURL(url).catch(() => {})
+    let last: { poster?: string; image?: string } | null = null
+    let emptyPolls = 0
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+      try {
+        const page = (await Promise.race([
+          contents.executeJavaScript(twitterThumbScript(postId)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), POLL_MS * 8))
+        ])) as { poster?: string; image?: string } | null
+        if (!page) continue
+        last = page
+        if (page.poster || page.image) break
+        // Player never appeared — a text-only post, not a slow video.
+        if (++emptyPolls >= 16) break
+      } catch {
+        // mid-navigation — try again
+      }
+    }
+    return last
+  } finally {
+    contents.close()
+    await ses.clearStorageData()
+  }
+}
+
+/** Poster URL or a JPEG frame from an X video post. Uses a normal browser UA so the player loads. */
+export function renderTwitterVideoThumb(url: string): Promise<{ poster?: string; image?: string } | null> {
+  const result = queue.then(() => captureTwitterThumb(url)).catch(() => null)
+  queue = result
+  return result
+}
