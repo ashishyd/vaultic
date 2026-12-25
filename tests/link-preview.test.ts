@@ -92,6 +92,25 @@ test('a header logo is skipped for the actual cover image', async () => {
   assert.equal(await imageFor(url), 'https://blog.test/wp-content/uploads/2026/12/cover.jpg')
 })
 
+test('X posts use the tweet photo, not the profile picture', async () => {
+  const url = 'https://x.com/u/status/1'
+  const profile = 'https://pbs.twimg.com/profile_images/a.jpg'
+  const photo = 'https://pbs.twimg.com/media/photo.jpg'
+  const thumb = 'https://pbs.twimg.com/ext_tw_video_thumb/9/pu/img/still.jpg'
+  serve({
+    [url]: `<title>Post</title><meta property="og:image" content="${profile}">${photo}`,
+    [profile]: '',
+    [photo]: ''
+  })
+  assert.equal(await imageFor(url), photo)
+  serve({
+    [url]: `<title>Clip</title><meta property="og:image" content="${profile}">${thumb}`,
+    [profile]: '',
+    [thumb]: ''
+  })
+  assert.equal(await imageFor(url), thumb)
+})
+
 test('a thumbnail added by the page scripts is found by rendering it', async () => {
   const url = 'https://js.test/v'
   serve({ [url]: '<title>t</title><script src="/app.js"></script>', 'https://js.test/late.jpg': '' })

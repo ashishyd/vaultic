@@ -49,6 +49,13 @@ async function render(url: string): Promise<string | null> {
   try {
     contents.setAudioMuted(true)
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    try {
+      if (/(^|\.)(twitter\.com|x\.com)$/i.test(new URL(url).hostname)) {
+        contents.setUserAgent('Twitterbot/1.0')
+      }
+    } catch {
+      /* ignore */
+    }
     const deadline = Date.now() + LOAD_TIMEOUT_MS
     // Not awaited: many pages never finish loading, long after the tags we want are there.
     void contents.loadURL(url).catch(() => {})

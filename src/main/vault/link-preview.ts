@@ -102,7 +102,7 @@ function resolveImageUrl(raw: string, pageUrl: string): string | null {
 const IMG_SRC_ATTR = /(?:data-src|data-original|data-lazy-src|data-lazy|src)=["']([^"']+)["']/i
 // "logo" is intentionally broad: tube/blog headers name the mark logofinal, logo.png, is-logo-image.
 const JUNK_IMAGE_PATTERN =
-  /sprite|spacer|pixel|blank|loading|placeholder|1x1|avatar|favicon|apple-touch|icon[-_.]|[/_.-]icon|logo/i
+  /sprite|spacer|pixel|blank|loading|placeholder|1x1|avatar|favicon|apple-touch|icon[-_.]|[/_.-]icon|logo|profile_images/i
 const JUNK_IMG_CLASS = /\b(?:logo|is-logo|header-image|site-brand|custom-logo|wp-image-logo)\b/i
 
 function isJunkImageUrl(src: string): boolean {
@@ -126,6 +126,21 @@ function isJunkImgTag(tag: string, src: string): boolean {
  * Tube sites often put a logo or a tiny first-frame in og:image while the real
  * poster lives on html5player.setThumbUrl / setThumbUrl169.
  */
+/**
+ * Tweet photo / video stills on pbs.twimg.com. X's og:image is often the author's
+ * profile photo; the actual post media is still sitting in the crawler HTML.
+ */
+function extractTwitterMedia(html: string): string[] {
+  const found: string[] = []
+  const re =
+    /https?:\/\/pbs\.twimg\.com\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb|card_img)\/[^"'\\\s<>]+/gi
+  for (const match of html.matchAll(re)) {
+    const raw = decodeHtmlEntities(match[0].replace(/\\\//g, '/'))
+    if (raw && !isJunkImageUrl(raw)) found.push(raw)
+  }
+  return found
+}
+
 function extractPlayerThumbnails(html: string): string[] {
   const found: string[] = []
   const patterns = [
@@ -265,6 +280,19 @@ const OEMBED_ENDPOINTS: Array<[RegExp, string]> = [
   [/(^|\.)tiktok\.com$/, 'https://www.tiktok.com/oembed?format=json']
 ]
 
+// X's logged-out HTML is a JS shell (title "X", no og:image). They still emit the
+// real card — tweet photo or video still — to crawlers. First-party; the URL stays on x.com.
+const TWITTER_HOST = /(^|\.)(twitter\.com|x\.com)$/i
+
+function pageUserAgent(url: string): string {
+  try {
+    if (TWITTER_HOST.test(new URL(url).hostname)) return 'Twitterbot/1.0'
+  } catch {
+    /* ignore */
+  }
+  return BROWSER_USER_AGENT
+}
+
 /** Title and real thumbnail for a link on a known video site; null sends the caller on to the page itself. */
 async function fetchVideoPreview(url: string): Promise<LinkPreview | null> {
   try {
@@ -315,6 +343,7 @@ async function parsePreviewFromHtml(html: string, pageUrl: string): Promise<Link
     ...extractPlayerThumbnails(html),
     extractVideoObjectThumbnail(html),
     poster,
+    ...extractTwitterMedia(html),
     ...openGraph
   ].flatMap((raw) => resolveIfImage(raw, pageUrl) || [])
   // Logo-ish og:image and the first content <img> stay as fallbacks when nothing
@@ -341,7 +370,7 @@ async function fetchAndParsePreview(url: string): Promise<LinkPreview | null> {
     const res = await ephemeralFetch(url, {
       timeoutMs: TIMEOUT_MS,
       maxBytes: MAX_BYTES,
-      headers: { 'User-Agent': BROWSER_USER_AGENT, Accept: 'text/html,application/xhtml+xml' }
+      headers: { 'User-Agent': pageUserAgent(url), Accept: 'text/html,application/xhtml+xml' }
     })
     if (!res.ok) return null
     const contentType = res.headers.get('content-type') ?? ''
@@ -446,7 +475,7 @@ export async function fetchLinkPreview(url: string, knownTitle?: string): Promis
     const res = await ephemeralFetch(url, {
       timeoutMs: TIMEOUT_MS,
       maxBytes: MAX_BYTES,
-      headers: { 'User-Agent': BROWSER_USER_AGENT, Accept: 'text/html,application/xhtml+xml' }
+      headers: { 'User-Agent': pageUserAgent(url), Accept: 'text/html,application/xhtml+xml' }
     })
     if (res.ok) {
       status = 'ok'

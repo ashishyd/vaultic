@@ -27,6 +27,7 @@ export const rendered = { html: '' }
 export class WebContentsView {
   webContents = {
     setAudioMuted: (): void => {},
+    setUserAgent: (): void => {},
     setWindowOpenHandler: (): void => {},
     loadURL: async (): Promise<void> => {},
     executeJavaScript: async (): Promise<unknown> => ({ ready: true, html: rendered.html }),
